@@ -17,9 +17,19 @@ let modal = null; // { kind: ... }
 let toastTimer = null;
 let cachedChats = null;
 let busyFlag = false;
+let isScrolling = false;
+let scrollEndTimer = null;
+let pendingRender = false;
+let lastScrollTop = 0;
 
 const engine = new MobileEngine((next) => {
   state = next;
+  // Defer background re-renders while the user is actively scrolling so the UI
+  // and bottom nav bar never stutter or jump.
+  if (isScrolling) {
+    pendingRender = true;
+    return;
+  }
   render();
 });
 
@@ -431,11 +441,12 @@ function renderPhotosBackupCard() {
               : `<p class="muted" style="font-size:12px">Last backup: <b>${fmtTime(mb.lastRun)}</b></p>`
         }
 
-        <div class="row">
+        <div class="row wrap">
           ${
             mb.running
               ? `<button class="btn danger full" id="btnBackupStop">${icons.x} Stop Backup</button>`
-              : `<button class="btn primary full" id="btnBackupNow">${icons.upload} Backup Now</button>`
+              : `<button class="btn primary grow" id="btnBackupNow">${icons.upload} Backup Now</button>
+                 ${mb.backedUpCount ? `<button class="btn secondary small" id="btnBackupReset">Re-upload All</button>` : ''}`
           }
         </div>
       `
@@ -610,13 +621,22 @@ function renderSettingsTab() {
     </div>
 
     <div class="card">
+      <div class="row">
+        <h2 class="grow">Storage & Cache</h2>
+        <small class="muted">${fmtBytes(state.cache?.bytes || 0)}</small>
+      </div>
+      <p>Viewed photos and files are cached locally (${state.cache?.count || 0} item(s), up to 300 MB) so they open instantly without re-downloading.</p>
+      <button class="btn secondary full" id="btnClearCache">Clear Preview Cache</button>
+    </div>
+
+    <div class="card">
       <h2>Activity Log</h2>
       <pre class="log-box">${esc((state.log || []).slice().reverse().join('\n') || 'No events yet.')}</pre>
     </div>
 
     <div class="card">
       <h2>About Tele2Drive Mobile</h2>
-      <p>Version 0.2.0 · Compatible with Tele2Drive desktop (<code>#teledisco-v1</code>).<br/>Based on Tele2Drive by dimzfrantic & Xerife TeleDisco by Xerife Tech. Not affiliated with Telegram.</p>
+      <p>Version 0.2.1 · Compatible with Tele2Drive desktop (<code>#teledisco-v1</code>).<br/>Based on Tele2Drive by dimzfrantic & Xerife TeleDisco by Xerife Tech. Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }
@@ -779,9 +799,14 @@ function renderMain() {
 }
 
 function render() {
-  // Preserve scroll/search focus when typing in search box
-  const prevSearchFocused = document.activeElement?.id === 'inpSearch';
-  const prevCaret = prevSearchFocused ? document.activeElement.selectionStart : null;
+  // Preserve scroll position & input focus across background re-renders
+  const prevContent = root.querySelector('.content');
+  if (prevContent) lastScrollTop = prevContent.scrollTop;
+  const activeId = document.activeElement?.id || null;
+  const prevSearchFocused = activeId === 'inpSearch';
+  const prevBackupDestFocused = activeId === 'inpBackupDest';
+  const prevBackupDestVal = prevBackupDestFocused ? document.activeElement.value : null;
+  const prevCaret = (prevSearchFocused || prevBackupDestFocused) ? document.activeElement.selectionStart : null;
 
   if (state.status === 'booting') {
     root.innerHTML = `<div class="shell"><div class="content" style="display:grid;place-items:center"><div style="text-align:center"><img src="./icon.png" width="64" height="64"/><p class="muted">Starting Tele2Drive...</p></div></div></div>`;
@@ -800,9 +825,33 @@ function render() {
   root.innerHTML = renderMain();
   bindEvents();
 
+  const nextContent = root.querySelector('.content');
+  if (nextContent) {
+    nextContent.scrollTop = lastScrollTop;
+    nextContent.addEventListener('scroll', () => {
+      lastScrollTop = nextContent.scrollTop;
+      isScrolling = true;
+      clearTimeout(scrollEndTimer);
+      scrollEndTimer = setTimeout(() => {
+        isScrolling = false;
+        if (pendingRender) {
+          pendingRender = false;
+          render();
+        }
+      }, 260);
+    }, { passive: true });
+  }
+
   if (prevSearchFocused) {
     const inp = document.getElementById('inpSearch');
     if (inp) {
+      inp.focus();
+      if (prevCaret !== null) inp.setSelectionRange(prevCaret, prevCaret);
+    }
+  } else if (prevBackupDestFocused) {
+    const inp = document.getElementById('inpBackupDest');
+    if (inp) {
+      if (prevBackupDestVal !== null) inp.value = prevBackupDestVal;
       inp.focus();
       if (prevCaret !== null) inp.setSelectionRange(prevCaret, prevCaret);
     }
@@ -959,6 +1008,7 @@ function bindEvents() {
   on('btnGoUp', 'click', () => {
     const i = currentPath.lastIndexOf('/');
     currentPath = i <= 0 ? '/' : currentPath.slice(0, i);
+    lastScrollTop = 0;
     render();
   });
   on('btnTopSync', 'click', async () => {
@@ -972,6 +1022,7 @@ function bindEvents() {
   document.querySelectorAll('[data-tab]').forEach((b) =>
     b.addEventListener('click', () => {
       activeTab = b.dataset.tab;
+      lastScrollTop = 0;
       render();
     })
   );
@@ -995,6 +1046,7 @@ function bindEvents() {
   document.querySelectorAll('[data-nav]').forEach((el) =>
     el.addEventListener('click', () => {
       currentPath = el.dataset.nav;
+      lastScrollTop = 0;
       render();
     })
   );
@@ -1003,6 +1055,7 @@ function bindEvents() {
       if (e.target.closest('[data-node-menu]')) return;
       currentPath = el.dataset.openDir;
       searchQuery = '';
+      lastScrollTop = 0;
       render();
     })
   );
@@ -1096,6 +1149,15 @@ function bindEvents() {
     }
   });
   on('btnBackupStop', 'click', () => engine.mediaBackup.cancel());
+  on('btnBackupReset', 'click', async () => {
+    if (!confirm('Reset backup history and re-upload selected albums cleanly? (Use this to replace corrupted images from v0.2.0.)')) return;
+    await engine.mediaBackup.resetLedger();
+    toast('Backup history cleared. Tap Backup Now to re-upload.');
+  });
+  on('btnClearCache', 'click', async () => {
+    await engine.clearCache();
+    toast('Preview cache cleared.');
+  });
 
   // Sync
   on('btnSyncNow', 'click', async () => {

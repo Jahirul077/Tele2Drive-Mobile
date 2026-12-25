@@ -6,7 +6,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 const AppUpdater = registerPlugin('AppUpdater');
 
 export const REPO = 'Jahirul077/Tele2Drive-Mobile';
-export const FALLBACK_VERSION = '0.2.0';
+export const FALLBACK_VERSION = '0.2.1';
 const CHECK_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 
 export function parseVersion(v) {

@@ -28,14 +28,20 @@ html, body, #app {
 }
 
 .shell {
+  position: fixed;
+  inset: 0;
   display: flex;
   flex-direction: column;
-  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
 }
 
-/* Header */
+/* Header — GPU-pinned to prevent jitter during WebView scroll */
 .topbar {
-  flex: none;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -43,6 +49,9 @@ html, body, #app {
   background: var(--panel);
   border-bottom: 1px solid var(--border);
   min-height: 54px;
+  z-index: 20;
+  transform: translate3d(0, 0, 0);
+  contain: layout style paint;
 }
 .brand { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
 .brand img { width: 30px; height: 30px; border-radius: 8px; }
@@ -67,14 +76,17 @@ html, body, #app {
 
 /* Scrollable Content */
 .content {
-  flex: 1;
+  position: absolute;
+  inset: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
-  padding: 14px 14px calc(22px + var(--safe-bottom));
+  overscroll-behavior: contain;
+  padding: calc(68px + var(--safe-top)) 14px calc(22px + var(--safe-bottom));
 }
 
 .content.with-nav {
-  padding-bottom: calc(88px + var(--safe-bottom));
+  padding-bottom: calc(92px + var(--safe-bottom));
 }
 
 /* Auth / Setup Screens */
@@ -378,7 +390,7 @@ input:focus, select:focus {
 .check-meta b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .check-meta small { color: var(--muted); font-size: 11.5px; }
 
-/* FAB */
+/* FAB — GPU layer to eliminate scroll shake */
 .fab {
   position: fixed;
   right: 18px;
@@ -393,20 +405,28 @@ input:focus, select:focus {
   display: grid;
   place-items: center;
   cursor: pointer;
-  z-index: 20;
+  z-index: 22;
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
 }
-.fab:active { transform: scale(0.95); }
+.fab:active { transform: translate3d(0, 0, 0) scale(0.95); }
 .fab svg { width: 26px; height: 26px; stroke-width: 2.5; }
 
-/* Bottom Nav */
+/* Bottom Nav — fixed GPU-composited bar so it never shakes or jitters while scrolling */
 .bottom-nav {
-  flex: none;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   background: var(--panel);
   border-top: 1px solid var(--border);
   padding: 6px 4px calc(6px + var(--safe-bottom));
-  z-index: 15;
+  z-index: 25;
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+  contain: layout style paint;
 }
 .nav-btn {
   background: none;

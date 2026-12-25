@@ -1,8 +1,8 @@
 // Browser/Capacitor WebView GramJS MTProto client compatible with Tele2Drive desktop (src/telegram.js).
 import bigInt from 'big-integer';
 import { TelegramClient, Api } from 'telegram';
-import { StringSession } from 'telegram/sessions';
-import { computeCheck } from 'telegram/Password';
+import { StringSession } from 'telegram/sessions/index.js';
+import { computeCheck } from 'telegram/Password.js';
 import { applyCTR, createEncryptor } from './crypto-vault.js';
 
 export const CHANNEL_TITLE = 'Tele2Drive';
@@ -12,9 +12,9 @@ export const PART_LIMIT = 1900 * 1024 * 1024; // 1.9 GB split limit (matches des
 
 const CHUNK = 512 * 1024; // 512 KiB download chunk (smooth progress on mobile networks)
 const PARALLEL_DL = 3;
-const UP_PARTE = 512 * 1024; // 512 KiB upload chunk (Telegram max)
+const UP_PARTE = 512 * 1024; // 512 KiB upload chunk (exact Telegram part size)
 const UP_GRANDE = 10 * 1024 * 1024; // >10 MB uses SaveBigFilePart
-const UP_PARALELO = 4;
+const UP_PARALELO = 2; // safer concurrency on mobile WebSockets to avoid corrupt/dropped frames
 
 function toBase64Url(bytes) {
   let bin = '';
@@ -27,7 +27,11 @@ function randomFileId() {
 }
 
 function toBuffer(u8) {
-  return Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength);
+  // Copy into a dedicated non-pooled ArrayBuffer (byteOffset === 0) so MTProto serialization
+  // never reads a shifted slab offset or aliases memory across retries.
+  const copy = new Uint8Array(u8.byteLength);
+  copy.set(u8);
+  return Buffer.from(copy.buffer, 0, copy.byteLength);
 }
 
 export class TelegramStorage {
@@ -208,18 +212,36 @@ export class TelegramStorage {
     return { id: ch.id.toString(), hash: ch.accessHash.toString(), title: ch.title, created: true };
   }
 
-  // ---------- Streaming Upload (512 KB parts, optional AES-256-CTR) ----------
+  // ---------- Streaming Upload (exact 512 KB parts, optional AES-256-CTR) ----------
   novoEnvio({ nome, tamanho, ref, cifrar, onProgress, isCancelled }) {
     const tg = this;
     const fileId = randomFileId();
     const enc = cifrar ? createEncryptor(cifrar) : null;
-    const grande = tamanho > UP_GRANDE;
-    const totalParts = Math.max(1, Math.ceil(tamanho / UP_PARTE));
+    const knownSize = Number.isFinite(tamanho) && tamanho > 0;
+    const grande = knownSize ? tamanho > UP_GRANDE : false;
+    const totalParts = knownSize ? Math.max(1, Math.ceil(tamanho / UP_PARTE)) : -1;
     let idx = 0;
     let received = 0;
     let sent = 0;
     let err = null;
+    const pendingChunks = [];
+    let pendingLen = 0;
     const inFlight = new Set();
+
+    const takeExact = (count) => {
+      const out = new Uint8Array(count);
+      let pos = 0;
+      while (pos < count) {
+        const head = pendingChunks[0];
+        const take = Math.min(head.length, count - pos);
+        out.set(head.subarray(0, take), pos);
+        pos += take;
+        if (take === head.length) pendingChunks.shift();
+        else pendingChunks[0] = head.subarray(take);
+      }
+      pendingLen -= count;
+      return out;
+    };
 
     const sendPart = (partIndex, bytesU8) => {
       const buf = toBuffer(bytesU8);
@@ -228,11 +250,14 @@ export class TelegramStorage {
           if (isCancelled && isCancelled()) throw Object.assign(new Error('Upload cancelled'), { cancelled: true });
           try {
             const sender = await tg.client.getSender(tg.client.session.dcId);
-            await sender.send(
+            const ok = await sender.send(
               grande
                 ? new Api.upload.SaveBigFilePart({ fileId, filePart: partIndex, fileTotalParts: totalParts, bytes: buf })
                 : new Api.upload.SaveFilePart({ fileId, filePart: partIndex, bytes: buf })
             );
+            if (ok === false) {
+              throw new Error(`Telegram rejected upload part ${partIndex}`);
+            }
             sent += buf.length;
             if (onProgress) onProgress(sent);
             return;
@@ -243,7 +268,7 @@ export class TelegramStorage {
               continue;
             }
             if (attempt < 6) {
-              await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+              await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
               continue;
             }
             throw e;
@@ -255,21 +280,38 @@ export class TelegramStorage {
       return p;
     };
 
+    const flush = async (finalFlush) => {
+      while (pendingLen >= UP_PARTE || (finalFlush && pendingLen > 0)) {
+        while (inFlight.size >= UP_PARALELO) await Promise.race(inFlight).catch(() => {});
+        if (err) throw err;
+        const sizeToSend = Math.min(UP_PARTE, pendingLen);
+        const partBytes = takeExact(sizeToSend);
+        sendPart(idx++, partBytes);
+      }
+    };
+
     return {
       async pushChunk(rawU8) {
         if (err) throw err;
         if (isCancelled && isCancelled()) throw Object.assign(new Error('Upload cancelled'), { cancelled: true });
-        if (!rawU8.length) return;
-        const payload = enc ? enc.encrypt(rawU8) : rawU8;
-        while (inFlight.size >= UP_PARALELO) await Promise.race(inFlight).catch(() => {});
-        if (err) throw err;
+        if (!rawU8 || !rawU8.length) return;
+        const payload = enc ? enc.encrypt(rawU8) : new Uint8Array(rawU8);
+        pendingChunks.push(payload);
+        pendingLen += payload.length;
         received += payload.length;
-        sendPart(idx++, payload);
+        await flush(false);
       },
       async finish(caption) {
+        await flush(true);
         await Promise.all([...inFlight]).catch(() => {});
         if (err) throw err;
         if (!received) throw new Error('Empty files cannot be uploaded to Telegram.');
+        if (knownSize && received !== tamanho) {
+          throw new Error(`Incomplete upload (${received} of ${tamanho} bytes). Refusing to save corrupted file.`);
+        }
+        if (grande && idx !== totalParts) {
+          throw new Error(`Incomplete part count (${idx} of ${totalParts}).`);
+        }
         const inputFile = grande
           ? new Api.InputFileBig({ id: fileId, parts: idx, name: nome })
           : new Api.InputFile({ id: fileId, parts: idx, name: nome, md5Checksum: '' });
@@ -544,6 +586,7 @@ export class TelegramStorage {
       const pSize = part.size || 0;
       const state = {};
       if (pSize > 0) {
+        let partDownloaded = 0;
         const offsets = [];
         for (let o = 0; o < pSize; o += CHUNK) offsets.push(o);
         const pending = [];
@@ -561,10 +604,14 @@ export class TelegramStorage {
           const raw = await p;
           const plain = this._decrypt(part, o, raw);
           chunks.push(plain);
+          partDownloaded += plain.length;
           downloaded += plain.length;
           if (onProgress) onProgress(downloaded, totalSize);
           launch();
           if (raw.length < CHUNK) break;
+        }
+        if (partDownloaded < pSize && !part.thumb) {
+          throw new Error(`Incomplete download (${partDownloaded} of ${pSize} bytes). Please retry.`);
         }
       } else {
         let o = 0;

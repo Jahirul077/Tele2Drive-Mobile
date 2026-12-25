@@ -22,9 +22,19 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 @CapacitorPlugin(name = "AppUpdater")
 public class AppUpdaterPlugin extends Plugin {
+
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    @Override
+    protected void handleOnDestroy() {
+        executor.shutdownNow();
+        super.handleOnDestroy();
+    }
 
     private static final String ALLOWED_HOST_1 = "github.com";
     private static final String ALLOWED_HOST_2 = "objects.githubusercontent.com";
@@ -133,7 +143,7 @@ public class AppUpdaterPlugin extends Plugin {
             call.reject("Invalid update URL.");
             return;
         }
-        getBridge().execute(() -> {
+        executor.execute(() -> {
             HttpURLConnection conn = null;
             try {
                 String currentUrl = startUrl;

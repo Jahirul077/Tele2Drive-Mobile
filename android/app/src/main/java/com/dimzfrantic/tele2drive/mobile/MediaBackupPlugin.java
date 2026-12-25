@@ -29,10 +29,9 @@ import com.getcapacitor.annotation.PermissionCallback;
 
 import org.json.JSONException;
 
-import java.io.FileInputStream;
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
-import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -40,6 +39,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 @CapacitorPlugin(
     name = "MediaBackup",
@@ -50,6 +53,19 @@ import java.util.Set;
     }
 )
 public class MediaBackupPlugin extends Plugin {
+
+    private final ExecutorService executor = Executors.newFixedThreadPool(3);
+    private final Map<String, InputStream> openStreams = new ConcurrentHashMap<>();
+
+    @Override
+    protected void handleOnDestroy() {
+        for (InputStream is : openStreams.values()) {
+            try { is.close(); } catch (Exception ignored) {}
+        }
+        openStreams.clear();
+        executor.shutdownNow();
+        super.handleOnDestroy();
+    }
 
     private boolean hasMediaPermission() {
         Context ctx = getContext();
@@ -162,7 +178,7 @@ public class MediaBackupPlugin extends Plugin {
             return;
         }
         final boolean includeVideos = Boolean.TRUE.equals(call.getBoolean("includeVideos", false));
-        getBridge().execute(() -> {
+        executor.execute(() -> {
             Map<String, AlbumInfo> map = new HashMap<>();
             ContentResolver cr = getContext().getContentResolver();
             scanAlbumsFromUri(cr, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, map);
@@ -259,14 +275,13 @@ public class MediaBackupPlugin extends Plugin {
             return;
         }
 
-        getBridge().execute(() -> {
+        executor.execute(() -> {
             List<MediaItem> items = new ArrayList<>();
             ContentResolver cr = getContext().getContentResolver();
             scanMediaFromUri(cr, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false, albumFilter, items);
             if (includeVideos) {
                 scanMediaFromUri(cr, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, albumFilter, items);
             }
-            // Newest first so recent photos back up first
             Collections.sort(items, (a, b) -> Long.compare(b.dateModified, a.dateModified));
             int count = Math.min(items.size(), Math.max(1, limit));
             JSArray arr = new JSArray();
@@ -335,79 +350,130 @@ public class MediaBackupPlugin extends Plugin {
         } catch (Exception ignored) {}
     }
 
+    /**
+     * Opens a single sequential InputStream for a MediaStore URI.
+     * Avoids FileChannel.position() / Scoped Storage seek bugs that caused truncated/grey JPEGs.
+     */
     @PluginMethod
-    public void readChunk(PluginCall call) {
-        String uriStr = call.getString("uri");
-        long offset = call.getLong("offset", 0L);
-        int length = call.getInt("length", 512 * 1024);
+    public void openStream(PluginCall call) {
+        final String uriStr = call.getString("uri");
         if (uriStr == null || uriStr.isEmpty()) {
             call.reject("Missing uri");
             return;
         }
-        getBridge().execute(() -> {
-            Uri uri = Uri.parse(uriStr);
+        executor.execute(() -> {
             try {
-                // Fast O(1) random-access seek via ParcelFileDescriptor / FileChannel
-                try (ParcelFileDescriptor pfd = getContext().getContentResolver().openFileDescriptor(uri, "r")) {
-                    if (pfd != null) {
-                        try (FileInputStream fis = new FileInputStream(pfd.getFileDescriptor());
-                             FileChannel ch = fis.getChannel()) {
-                            ch.position(offset);
-                            byte[] buf = new byte[length];
-                            ByteBuffer bb = ByteBuffer.wrap(buf);
-                            int totalRead = 0;
-                            while (totalRead < length) {
-                                int n = ch.read(bb);
-                                if (n <= 0) break;
-                                totalRead += n;
-                            }
-                            JSObject ret = new JSObject();
-                            ret.put("bytesRead", totalRead);
-                            ret.put("data", totalRead > 0 ? Base64.encodeToString(buf, 0, totalRead, Base64.NO_WRAP) : "");
-                            call.resolve(ret);
-                            return;
-                        }
-                    }
-                } catch (Exception ignored) {
-                    // Fall back to InputStream skip for non-seekable providers
+                Uri uri = Uri.parse(uriStr);
+                ContentResolver cr = getContext().getContentResolver();
+                long statSize = -1L;
+                try (ParcelFileDescriptor pfd = cr.openFileDescriptor(uri, "r")) {
+                    if (pfd != null) statSize = pfd.getStatSize();
+                } catch (Exception ignored) {}
+
+                InputStream raw = cr.openInputStream(uri);
+                if (raw == null) {
+                    call.reject("Could not open media stream");
+                    return;
                 }
+                BufferedInputStream bis = new BufferedInputStream(raw, 64 * 1024);
+                String streamId = UUID.randomUUID().toString();
+                openStreams.put(streamId, bis);
+                JSObject ret = new JSObject();
+                ret.put("streamId", streamId);
+                ret.put("actualSize", statSize);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("Failed to open stream: " + e.getMessage());
+            }
+        });
+    }
+
+    /** Reads up to `length` bytes sequentially from an open stream (exact fill until EOF). */
+    @PluginMethod
+    public void readNextChunk(PluginCall call) {
+        final String streamId = call.getString("streamId");
+        final int length = call.getInt("length", 512 * 1024);
+        if (streamId == null || !openStreams.containsKey(streamId)) {
+            call.reject("Stream not found");
+            return;
+        }
+        executor.execute(() -> {
+            InputStream is = openStreams.get(streamId);
+            if (is == null) {
+                call.reject("Stream closed");
+                return;
+            }
+            try {
+                byte[] buf = new byte[length];
+                int totalRead = 0;
+                while (totalRead < length) {
+                    int n = is.read(buf, totalRead, length - totalRead);
+                    if (n < 0) break;
+                    totalRead += n;
+                }
+                boolean eof = totalRead < length;
+                JSObject ret = new JSObject();
+                ret.put("bytesRead", totalRead);
+                ret.put("eof", eof);
+                ret.put("data", totalRead > 0 ? Base64.encodeToString(buf, 0, totalRead, Base64.NO_WRAP) : "");
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("Stream read failed: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void closeStream(PluginCall call) {
+        String streamId = call.getString("streamId");
+        if (streamId != null) {
+            InputStream is = openStreams.remove(streamId);
+            if (is != null) {
+                try { is.close(); } catch (Exception ignored) {}
+            }
+        }
+        call.resolve();
+    }
+
+    /**
+     * Reads a small/medium local MediaStore image into memory (for instant 0ms lightbox preview
+     * of photos already stored on this phone, capped at 25 MB).
+     */
+    @PluginMethod
+    public void readUriBase64(PluginCall call) {
+        final String uriStr = call.getString("uri");
+        final int maxBytes = call.getInt("maxBytes", 25 * 1024 * 1024);
+        if (uriStr == null || uriStr.isEmpty()) {
+            call.reject("Missing uri");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                Uri uri = Uri.parse(uriStr);
                 try (InputStream is = getContext().getContentResolver().openInputStream(uri)) {
                     if (is == null) {
-                        call.reject("Could not open media URI");
+                        call.reject("File unavailable");
                         return;
                     }
-                    long remainingSkip = offset;
-                    byte[] skipBuf = new byte[8192];
-                    while (remainingSkip > 0) {
-                        long skipped = is.skip(remainingSkip);
-                        if (skipped > 0) {
-                            remainingSkip -= skipped;
-                        } else {
-                            int n = is.read(skipBuf, 0, (int) Math.min(skipBuf.length, remainingSkip));
-                            if (n <= 0) {
-                                JSObject empty = new JSObject();
-                                empty.put("data", "");
-                                empty.put("bytesRead", 0);
-                                call.resolve(empty);
-                                return;
-                            }
-                            remainingSkip -= n;
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[32 * 1024];
+                    int total = 0;
+                    int n;
+                    while ((n = is.read(buf)) != -1) {
+                        total += n;
+                        if (total > maxBytes) {
+                            call.reject("File exceeds preview limit");
+                            return;
                         }
-                    }
-                    byte[] buf = new byte[length];
-                    int totalRead = 0;
-                    while (totalRead < length) {
-                        int n = is.read(buf, totalRead, length - totalRead);
-                        if (n <= 0) break;
-                        totalRead += n;
+                        bos.write(buf, 0, n);
                     }
                     JSObject ret = new JSObject();
-                    ret.put("bytesRead", totalRead);
-                    ret.put("data", totalRead > 0 ? Base64.encodeToString(buf, 0, totalRead, Base64.NO_WRAP) : "");
+                    ret.put("size", total);
+                    ret.put("data", Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP));
                     call.resolve(ret);
                 }
             } catch (Exception e) {
-                call.reject("Failed to read chunk: " + e.getMessage());
+                call.reject("Could not read local media: " + e.getMessage());
             }
         });
     }

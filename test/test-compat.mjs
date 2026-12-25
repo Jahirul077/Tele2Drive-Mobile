@@ -7,6 +7,7 @@ import { IndexStore } from '../src/core/index-store.js';
 import { mesclarIndices, migrarCategorias, categoria, nomeSeguro } from '../src/core/sync.js';
 import { keyId, createVault, openVault, wrapKey, applyCTR, createEncryptor } from '../src/core/crypto-vault.js';
 import { isNewerVersion } from '../src/core/updater.js';
+import { TelegramStorage } from '../src/core/telegram-client.js';
 
 const require = createRequire(import.meta.url);
 const desktopCifraPath = fileURLToPath(new URL('../../Tele2Drive/src/cifra.js', import.meta.url));
@@ -138,6 +139,69 @@ assert.equal(isNewerVersion('0.2.1', '0.2.0'), true);
 assert.equal(isNewerVersion('v1.0.0', '0.9.9'), true);
 assert.equal(isNewerVersion('0.2.0', '0.2.0'), false);
 assert.equal(isNewerVersion('0.1.9', '0.2.0'), false);
+console.log('   OK');
+
+console.log('6) Testing upload chunk alignment & byte-for-byte integrity...');
+{
+  const TOTAL = 1_350_123; // ~1.35 MB (3 parts: 512KB, 512KB, 301,547B)
+  const original = new Uint8Array(TOTAL);
+  for (let i = 0; i < TOTAL; i++) original[i] = (i * 73 + (i >> 8) * 19 + 7) & 0xff;
+
+  const sentParts = new Map();
+  let finalized = null;
+  const fakeTg = Object.create(TelegramStorage.prototype);
+  fakeTg.peer = { fake: true };
+  fakeTg._msgCache = new Map();
+  fakeTg.client = {
+    session: { dcId: 1 },
+    async getSender() {
+      return {
+        async send(req) {
+          assert.equal(req.bytes.byteOffset, 0, 'uploaded Buffer must have byteOffset 0');
+          sentParts.set(req.filePart, new Uint8Array(req.bytes));
+          return true;
+        },
+      };
+    },
+    async sendFile(_target, opts) {
+      finalized = opts.file;
+      return { id: 999 };
+    },
+  };
+
+  const uploader = fakeTg.novoEnvio({ nome: 'test.jpg', tamanho: TOTAL });
+  // Feed awkward non-512KB slices to prove the accumulator aligns parts strictly
+  const slices = [100_000, 233_333, 600_000, 12_345, 404_445];
+  let pos = 0;
+  for (const len of slices) {
+    await uploader.pushChunk(original.subarray(pos, pos + len));
+    pos += len;
+  }
+  assert.equal(pos, TOTAL);
+  const res = await uploader.finish('test caption');
+  assert.equal(res.msgId, 999);
+  assert.equal(res.size, TOTAL);
+  assert.equal(finalized.parts, 3);
+
+  // Every non-final part MUST be exactly 524,288 bytes (Telegram requirement)
+  assert.equal(sentParts.get(0).length, 524288);
+  assert.equal(sentParts.get(1).length, 524288);
+  assert.equal(sentParts.get(2).length, TOTAL - 524288 * 2);
+
+  // Reassembled bytes must match original byte-for-byte
+  const reassembled = new Uint8Array(TOTAL);
+  let outPos = 0;
+  for (let i = 0; i < finalized.parts; i++) {
+    reassembled.set(sentParts.get(i), outPos);
+    outPos += sentParts.get(i).length;
+  }
+  assert.deepEqual(reassembled, original);
+
+  // Truncated upload MUST reject instead of saving a half-grey corrupted file
+  const badUploader = fakeTg.novoEnvio({ nome: 'bad.jpg', tamanho: 10000 });
+  await badUploader.pushChunk(new Uint8Array(4000));
+  await assert.rejects(() => badUploader.finish('bad'), /Incomplete upload/);
+}
 console.log('   OK');
 
 console.log('\nAll compatibility tests passed!');

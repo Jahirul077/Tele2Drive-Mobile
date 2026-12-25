@@ -1,10 +1,11 @@
 // Main engine for Tele2Drive Mobile: ties Telegram, IndexStore, Sync, Folders, and Encryption Vault together.
 import QRCode from 'qrcode';
-import { IndexStore, norm, baseOf } from './index-store.js';
+import { IndexStore, norm, baseOf, tagParte } from './index-store.js';
 import { TelegramStorage, guessMime } from './telegram-client.js';
 import { StorageAdapter } from './storage.js';
 import { FoldersManager } from './folders.js';
 import { MediaBackupManager } from './media-backup.js';
+import { MediaCache } from './media-cache.js';
 import { UpdaterManager } from './updater.js';
 import { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal, nomeSeguro } from './sync.js';
 import { keyId, createVault, wrapKey, openVault, bytesToBase64, base64ToBytes } from './crypto-vault.js';
@@ -45,6 +46,7 @@ export class MobileEngine {
     this._wakeReconnect = null;
     this.folders = new FoldersManager(this);
     this.mediaBackup = new MediaBackupManager(this);
+    this.mediaCache = new MediaCache();
     this.updater = new UpdaterManager(this);
 
     this.index.onChange = () => {
@@ -62,7 +64,8 @@ export class MobileEngine {
 
   _emit() {
     clearTimeout(this._emitTimer);
-    this._emitTimer = setTimeout(() => this._onState(this.state()), 40);
+    // Throttled at 180ms to keep scrolling smooth during active uploads/syncs
+    this._emitTimer = setTimeout(() => this._onState(this.state()), 180);
   }
 
   _saveConfig() {
@@ -121,6 +124,7 @@ export class MobileEngine {
         folders: this.folders.list(),
       },
       mediaBackup: this.mediaBackup.info(),
+      cache: this.mediaCache.stats(),
       updater: this.updater.info(),
       log: this.logLines.slice(-100),
     };
@@ -659,6 +663,9 @@ export class MobileEngine {
         mtime: file.lastModified || Date.now(),
       });
       if (oldParts.length) await this.deleteOrphans(oldParts).catch(() => {});
+      // Cache just-uploaded file so tapping it opens instantly (0ms)
+      const cacheKey = this._cacheKeyForParts(res.parts);
+      if (cacheKey) this.mediaCache.put(cacheKey, file, guessMime(remotePath)).catch(() => {});
       item.done = item.total;
       item.status = 'done';
       this.log(`Uploaded ${remotePath}${encryptKey ? ' (encrypted)' : ''}.`);
@@ -673,7 +680,12 @@ export class MobileEngine {
     }
   }
 
-  async uploadFromNativeUri({ name, size, lastModified, destDir, readChunk, isCancelled }) {
+  _cacheKeyForParts(parts) {
+    if (!parts || !parts.length) return null;
+    return parts.map((p) => tagParte(p)).join('+');
+  }
+
+  async uploadFromNativeStream({ name, size, lastModified, destDir, readNextChunk, isCancelled }) {
     if (!this.tg || !this.tg.peer) throw new Error('Not connected to Telegram.');
     const safeName = nomeSeguro(name, 'photo.jpg');
     const remotePath = norm((destDir === '/' ? '' : destDir) + '/' + safeName);
@@ -700,7 +712,7 @@ export class MobileEngine {
         remotePath,
         ref,
         encryptKey,
-        readChunk,
+        readChunk: (_off, len) => readNextChunk(len),
         isCancelled,
         onProgress: (done, total) => {
           item.done = done;
@@ -727,47 +739,85 @@ export class MobileEngine {
     }
   }
 
-  async downloadFile(node, { onProgress, isCancelled } = {}) {
+  async downloadFile(node, { onProgress, isCancelled, skipTransferLog = false } = {}) {
     if (!this.tg) throw new Error('Not connected to Telegram.');
     const name = baseOf(node.path);
-    const id = 'dn_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    const mime = guessMime(node.path);
+    const cacheKey = this._cacheKeyForParts(node.parts);
+
+    // 1) Instant 0ms local read if this file was backed up from this phone
+    if (mime.startsWith('image/')) {
+      const localBlob = await this.mediaBackup.readLocalIfBackedUp(node.path, mime);
+      if (localBlob) {
+        if (onProgress) onProgress(localBlob.size, localBlob.size);
+        return { blob: localBlob, name, mime, fromCache: true };
+      }
+    }
+
+    // 2) Instant 0ms hit from persistent disk cache
+    if (cacheKey) {
+      const cached = await this.mediaCache.get(cacheKey, mime);
+      if (cached) {
+        if (onProgress) onProgress(cached.size, cached.size);
+        return { blob: cached, name, mime, fromCache: true };
+      }
+    }
+
     let cancelled = false;
-    const item = {
-      id,
-      type: 'down',
-      name,
-      done: 0,
-      total: node.size || 0,
-      status: 'active',
-      cancelFn: () => { cancelled = true; },
-    };
-    this.transfers.unshift(item);
-    if (this.transfers.length > 30) this.transfers.pop();
-    this._emit();
+    let item = null;
+    if (!skipTransferLog) {
+      const id = 'dn_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      item = {
+        id,
+        type: 'down',
+        name,
+        done: 0,
+        total: node.size || 0,
+        status: 'active',
+        cancelFn: () => { cancelled = true; },
+      };
+      this.transfers.unshift(item);
+      if (this.transfers.length > 30) this.transfers.pop();
+      this._emit();
+    }
 
     try {
-      const mime = guessMime(node.path);
       const blob = await this.tg.downloadNode(node, {
         mime,
         isCancelled: () => cancelled || (isCancelled ? isCancelled() : false),
         onProgress: (done, total) => {
-          item.done = done;
-          item.total = total;
+          if (item) {
+            item.done = done;
+            item.total = total;
+          }
           if (onProgress) onProgress(done, total);
-          this._emit();
+          if (item) this._emit();
         },
       });
-      item.done = blob.size;
-      item.total = blob.size;
-      item.status = 'done';
-      this._emit();
-      return { blob, name, mime };
+      if (cacheKey) {
+        this.mediaCache.put(cacheKey, blob, mime).catch(() => {});
+      }
+      if (item) {
+        item.done = blob.size;
+        item.total = blob.size;
+        item.status = 'done';
+        this._emit();
+      }
+      return { blob, name, mime, fromCache: false };
     } catch (e) {
-      item.status = e.cancelled ? 'cancelled' : 'error';
-      item.error = e.message;
-      this._emit();
+      if (item) {
+        item.status = e.cancelled ? 'cancelled' : 'error';
+        item.error = e.message;
+        this._emit();
+      }
       throw e;
     }
+  }
+
+  async clearCache() {
+    await this.mediaCache.clear();
+    this.log('Local preview cache cleared.');
+    this._emit();
   }
 
   cancelTransfer(id) {

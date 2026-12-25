@@ -190,8 +190,9 @@ export class GalleryLightbox {
         const url = URL.createObjectURL(res.blob);
         this.cleanupMedia = () => URL.revokeObjectURL(url);
         stage.innerHTML = `<div class="lb-img-wrap"><img class="lb-img" src="${url}" alt="${esc(name)}" draggable="false" /></div>`;
-        hint.textContent = 'Pinch or double-tap to zoom';
+        hint.textContent = res.fromCache ? 'Pinch or double-tap to zoom · Cached' : 'Pinch or double-tap to zoom';
         this._attachImageGestures(stage.querySelector('.lb-img-wrap'), stage.querySelector('.lb-img'));
+        this._prefetchNeighbors();
       } else if (res.mime.startsWith('video/')) {
         const playable = await cacheBlobForPlayback(res.blob, name);
         if (token !== this.loadToken || !this.el) {
@@ -240,6 +241,15 @@ export class GalleryLightbox {
         </div>
       `;
       stage.querySelector('[data-lb-retry]')?.addEventListener('click', () => this._loadCurrent());
+    }
+  }
+
+  _prefetchNeighbors() {
+    const targets = [this.items[this.index + 1], this.items[this.index - 1]].filter(Boolean);
+    for (const n of targets) {
+      if ((n.size || 0) > 15 * 1024 * 1024) continue;
+      if (!/\.(jpe?g|png|gif|webp|bmp)$/i.test(n.path)) continue;
+      this.engine.downloadFile(n, { skipTransferLog: true }).catch(() => {});
     }
   }
 

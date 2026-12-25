@@ -39,6 +39,7 @@ export class MediaBackupManager {
     this.albums = [];
     this.running = false;
     this.cancelled = false;
+    this.forceReupload = false;
     this.progress = null; // { done, total, currentName, uploaded, failed, skipped }
     this.permissionGranted = false;
     this.partialOnly = false;
@@ -121,6 +122,30 @@ export class MediaBackupManager {
       this.cancelled = true;
       this.lastStatus = 'Stopping backup...';
       this.e._emit();
+    }
+  }
+
+  async resetLedger() {
+    this.ledger = {};
+    this.forceReupload = true;
+    await this.e.storage.saveBackupLedger(this.ledger);
+    this.lastStatus = 'Backup history cleared. Tap Backup Now to re-upload clean copies.';
+    this.e.log('Photos backup history cleared for clean re-upload.');
+    this.e._emit();
+  }
+
+  /** Instant 0ms local read if a remote file path was backed up from this phone. */
+  async readLocalIfBackedUp(remotePath, mime) {
+    if (!isNativeMediaAvailable()) return null;
+    const match = Object.values(this.ledger).find((e) => e && e.path === remotePath && e.uri);
+    if (!match) return null;
+    try {
+      const r = await MediaBackup.readUriBase64({ uri: match.uri, maxBytes: 25 * 1024 * 1024 });
+      if (!r?.data) return null;
+      const bytes = base64ToBytes(r.data);
+      return new Blob([bytes], { type: mime || 'application/octet-stream' });
+    } catch {
+      return null;
     }
   }
 
@@ -216,28 +241,42 @@ export class MediaBackupManager {
         const remotePath = norm(`${targetDir}/${safeFile}`);
 
         try {
-          // If the exact path already exists with the same size, mark backed up without re-uploading
-          const existing = this.e.index.get(remotePath);
-          if (existing && existing.type === 'file' && Number(existing.size) === Number(item.size)) {
-            this.ledger[ledgerKey(item)] = { path: remotePath, at: Date.now() };
-            await this.e.storage.saveBackupLedger(this.ledger);
-            this.progress.skipped++;
-            continue;
+          // If the exact path already exists with the same size (and not forcing a clean re-upload),
+          // link it in the ledger with the local URI for 0ms instant preview.
+          if (!this.forceReupload) {
+            const existing = this.e.index.get(remotePath);
+            if (existing && existing.type === 'file' && Number(existing.size) === Number(item.size)) {
+              this.ledger[ledgerKey(item)] = { path: remotePath, uri: item.uri, at: Date.now() };
+              await this.e.storage.saveBackupLedger(this.ledger);
+              this.progress.skipped++;
+              continue;
+            }
           }
 
-          await this.e.uploadFromNativeUri({
-            uri: item.uri,
-            name: safeFile,
-            size: item.size,
-            lastModified: item.dateModified,
-            destDir: targetDir,
-            readChunk: async (offset, length) => {
-              const r = await MediaBackup.readChunk({ uri: item.uri, offset, length });
-              return r.data ? base64ToBytes(r.data) : new Uint8Array(0);
-            },
-            isCancelled: () => this.cancelled,
-          });
-          this.ledger[ledgerKey(item)] = { path: remotePath, at: Date.now() };
+          // Use a single sequential InputStream (no seeking) to guarantee zero JPEG corruption
+          const opened = await MediaBackup.openStream({ uri: item.uri });
+          const streamId = opened.streamId;
+          const streamSize = opened.actualSize > 0 ? Number(opened.actualSize) : Number(item.size);
+          try {
+            let eof = false;
+            await this.e.uploadFromNativeStream({
+              name: safeFile,
+              size: streamSize,
+              lastModified: item.dateModified,
+              destDir: targetDir,
+              readNextChunk: async (length) => {
+                if (eof) return new Uint8Array(0);
+                const r = await MediaBackup.readNextChunk({ streamId, length });
+                if (r.eof) eof = true;
+                return r.data ? base64ToBytes(r.data) : new Uint8Array(0);
+              },
+              isCancelled: () => this.cancelled,
+            });
+          } finally {
+            await MediaBackup.closeStream({ streamId }).catch(() => {});
+          }
+
+          this.ledger[ledgerKey(item)] = { path: remotePath, uri: item.uri, at: Date.now() };
           await this.e.storage.saveBackupLedger(this.ledger);
           uploaded++;
           this.progress.uploaded = uploaded;
@@ -274,6 +313,7 @@ export class MediaBackupManager {
     } finally {
       this.running = false;
       this.cancelled = false;
+      this.forceReupload = false;
       this.progress = null;
       this.e._emit();
     }
