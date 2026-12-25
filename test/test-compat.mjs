@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { IndexStore } from '../src/core/index-store.js';
 import { mesclarIndices, migrarCategorias, categoria, nomeSeguro } from '../src/core/sync.js';
 import { keyId, createVault, openVault, wrapKey, applyCTR, createEncryptor } from '../src/core/crypto-vault.js';
+import { isNewerVersion } from '../src/core/updater.js';
 
 const require = createRequire(import.meta.url);
 const desktopCifraPath = fileURLToPath(new URL('../../Tele2Drive/src/cifra.js', import.meta.url));
@@ -131,5 +132,12 @@ if (desktopCifra) {
 } else {
   console.log('   OK (standalone CI mode)');
 }
+
+console.log('5) Testing updater version comparison...');
+assert.equal(isNewerVersion('0.2.1', '0.2.0'), true);
+assert.equal(isNewerVersion('v1.0.0', '0.9.9'), true);
+assert.equal(isNewerVersion('0.2.0', '0.2.0'), false);
+assert.equal(isNewerVersion('0.1.9', '0.2.0'), false);
+console.log('   OK');
 
 console.log('\nAll compatibility tests passed!');

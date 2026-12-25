@@ -24,6 +24,13 @@ jobs:
           node-version: '20'
           cache: 'npm'
 
+      - name: Read app version
+        id: version
+        run: |
+          VER=$(node -p "require('./package.json').version")
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VER" >> "$GITHUB_OUTPUT"
+
       - name: Install dependencies
         run: npm ci
 
@@ -39,6 +46,25 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      # Reuse the same signing keystore across builds so in-app updates install
+      # smoothly over existing versions without losing login or data.
+      - name: Cache persistent signing keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: tele2drive-signing-keystore-v1
+
+      - name: Ensure persistent signing keystore exists
+        run: |
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore ~/.android/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Tele2Drive Mobile,O=Tele2Drive,C=US"
+          fi
+
       - name: Ensure Android project is synced
         run: |
           if [ ! -d "android" ]; then
@@ -49,25 +75,30 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x android/gradlew
 
-      - name: Build Debug APK
+      - name: Build APK
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
 
       - name: Copy APK with clean name
         run: |
           mkdir -p out-apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk out-apk/Tele2Drive-Mobile-debug.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk out-apk/Tele2Drive-Mobile.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Tele2Drive-Mobile-APK
-          path: out-apk/Tele2Drive-Mobile-debug.apk
+          path: out-apk/Tele2Drive-Mobile.apk
           retention-days: 30
 
-      - name: Attach APK to Release (on tag push)
-        if: startsWith(github.ref, 'refs/tags/v')
+      # Publish/update GitHub Release on every push to main or v* tag so the
+      # in-app updater always has a direct, public latest APK download URL.
+      - name: Publish GitHub Release for In-App Updater
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         uses: softprops/action-gh-release@v2
         with:
-          files: out-apk/Tele2Drive-Mobile-debug.apk
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.version.outputs.tag }}
+          name: Tele2Drive Mobile ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.version.outputs.tag }}
+          files: out-apk/Tele2Drive-Mobile.apk
           generate_release_notes: true
+          make_latest: true

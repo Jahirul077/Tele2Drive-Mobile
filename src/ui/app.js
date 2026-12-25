@@ -513,10 +513,67 @@ function renderSyncTab() {
   </div>`;
 }
 
+function renderUpdateBanner() {
+  const up = state.updater || {};
+  if (!up.showBanner || !up.available) return '';
+  const av = up.available;
+  const pct = up.progress?.pct || 0;
+  return `
+    <div class="update-banner">
+      <div class="row">
+        <div class="grow">
+          <b>Update available: ${esc(av.tag)}</b>
+          <small>${up.downloading ? `Downloading update... ${pct}%` : `Current: v${esc(up.currentVersion)} · Tap to install in-app`}</small>
+        </div>
+        ${up.downloading ? '' : `<button class="icon-btn" id="btnDismissUpdate" aria-label="Later">${icons.x}</button>`}
+      </div>
+      ${up.downloading ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}
+      ${up.lastError ? `<small class="red">${esc(up.lastError)}</small>` : ''}
+      ${
+        up.needPermission
+          ? `<div class="row">
+               <button class="btn small secondary grow" id="btnUpdatePerm">Allow Installs</button>
+               <button class="btn small primary grow" id="btnUpdateCached">Install Update</button>
+             </div>`
+          : !up.downloading
+            ? `<button class="btn small primary full" id="btnUpdateNow">${icons.download} Update Now (${fmtBytes(av.size)})</button>`
+            : ''
+      }
+    </div>
+  `;
+}
+
 function renderSettingsTab() {
   const u = state.user || {};
   const cr = state.crypto || {};
+  const up = state.updater || {};
   return `<div class="stack">
+    <div class="card">
+      <div class="row">
+        <h2 class="grow">App Updates</h2>
+        <small class="muted">v${esc(up.currentVersion || '0.2.0')}</small>
+      </div>
+      <p>
+        ${
+          up.available
+            ? `<span class="green"><b>New version ready: ${esc(up.available.tag)}</b></span>`
+            : `You're on the latest version. Last checked: ${fmtTime(up.lastCheck)}`
+        }
+      </p>
+      ${up.downloading ? `<div class="bar"><i style="width:${up.progress?.pct || 0}%"></i></div>` : ''}
+      ${up.lastError ? `<p class="red" style="font-size:12px">${esc(up.lastError)}</p>` : ''}
+      <div class="row wrap">
+        ${
+          up.needPermission
+            ? `<button class="btn secondary grow" id="btnUpdatePerm">Allow Installs</button>
+               <button class="btn primary grow" id="btnUpdateCached">Install Update</button>`
+            : up.available
+              ? `<button class="btn primary grow" id="btnUpdateNow" ${up.downloading ? 'disabled' : ''}>${icons.download} ${up.downloading ? `Downloading ${up.progress?.pct || 0}%...` : `Update to ${esc(up.available.tag)}`}</button>`
+              : `<button class="btn secondary grow" id="btnCheckUpdate" ${up.checking ? 'disabled' : ''}>${icons.sync} ${up.checking ? 'Checking...' : 'Check for Updates'}</button>`
+        }
+      </div>
+    </div>
+
     <div class="card">
       <h2>Account</h2>
       <p><b>${esc(u.name || 'Telegram User')}</b>${u.username ? ` (@${esc(u.username)})` : ''}<br/>Phone: ${esc(u.phone || '-')}<br/>Storage Channel: <b>${esc(state.channel?.title || 'Tele2Drive')}</b></p>
@@ -701,7 +758,7 @@ function renderMain() {
         <button class="icon-btn ${state.sync?.running ? 'spinning' : ''}" id="btnTopSync" aria-label="Sync">${icons.sync}</button>
       </div>
 
-      <div class="content with-nav">${tabHtml}</div>
+      <div class="content with-nav">${renderUpdateBanner()}${tabHtml}</div>
 
       ${activeTab === 'files' ? `<button class="fab" id="btnFab" aria-label="Add">${icons.plus}</button>` : ''}
 
@@ -1089,6 +1146,18 @@ function bindEvents() {
     });
     engine.saveSyncChats(cachedChats);
     toast('Chat selection saved. Tap Sync Now to import.');
+  });
+
+  // In-App Updater
+  on('btnDismissUpdate', 'click', () => engine.updater.dismiss());
+  on('btnUpdateNow', 'click', () => engine.updater.install());
+  on('btnUpdatePerm', 'click', () => engine.updater.openPermissionAndInstall());
+  on('btnUpdateCached', 'click', () => engine.updater.installCached());
+  on('btnCheckUpdate', 'click', async () => {
+    const found = await engine.updater.check({ force: true });
+    if (found) toast(`Update ${found.tag} available!`);
+    else if (engine.updater.lastError) toast(engine.updater.lastError, true);
+    else toast('You are on the latest version.');
   });
 
   // Settings

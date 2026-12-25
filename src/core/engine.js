@@ -5,6 +5,7 @@ import { TelegramStorage, guessMime } from './telegram-client.js';
 import { StorageAdapter } from './storage.js';
 import { FoldersManager } from './folders.js';
 import { MediaBackupManager } from './media-backup.js';
+import { UpdaterManager } from './updater.js';
 import { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal, nomeSeguro } from './sync.js';
 import { keyId, createVault, wrapKey, openVault, bytesToBase64, base64ToBytes } from './crypto-vault.js';
 
@@ -44,6 +45,7 @@ export class MobileEngine {
     this._wakeReconnect = null;
     this.folders = new FoldersManager(this);
     this.mediaBackup = new MediaBackupManager(this);
+    this.updater = new UpdaterManager(this);
 
     this.index.onChange = () => {
       this._scheduleBackup();
@@ -119,6 +121,7 @@ export class MobileEngine {
         folders: this.folders.list(),
       },
       mediaBackup: this.mediaBackup.info(),
+      updater: this.updater.info(),
       log: this.logLines.slice(-100),
     };
   }
@@ -126,6 +129,9 @@ export class MobileEngine {
   async init() {
     this.config = await this.storage.loadConfig();
     await this.mediaBackup.init();
+    await this.updater.init();
+    // Check for app updates quietly in the background (max once/hour)
+    setTimeout(() => { this.updater.check({ force: false }).catch(() => {}); }, 2000);
     if (!this._api()) {
       this.status = 'no-key';
       this._emit();
