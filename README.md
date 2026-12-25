@@ -1,4 +1,4 @@
-# MeghKeep (Android)
+# MeghSilo (Android)
 
 Unlimited personal cloud drive for Android powered by **Telegram MTProto (GramJS)** and built with **Capacitor** + **Vite**.
 

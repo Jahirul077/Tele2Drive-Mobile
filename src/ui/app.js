@@ -1,4 +1,4 @@
-// MeghKeep Mobile SPA Controller
+// MeghSilo Mobile SPA Controller
 import { MobileEngine } from '../core/engine.js';
 import { validateApiKey } from '../core/telegram-client.js';
 import { baseOf, norm } from '../core/index-store.js';
@@ -121,9 +121,9 @@ function renderApiSetup(isChange = false) {
     <div class="shell">
       <div class="topbar">
         <div class="brand">
-          <img src="./icon.png" alt="MeghKeep" />
+          <img src="./icon.png" alt="MeghSilo" />
           <div class="brand-text">
-            <b>MeghKeep</b>
+            <b>MeghSilo</b>
             <small>${isChange ? 'Update Telegram API Key' : 'First-time Setup'}</small>
           </div>
         </div>
@@ -132,7 +132,7 @@ function renderApiSetup(isChange = false) {
       <div class="content">
         <div class="auth-wrap">
           <div class="auth-hero">
-            <img src="./icon.png" alt="MeghKeep" />
+            <img src="./icon.png" alt="MeghSilo" />
             <h1>Connect Telegram API</h1>
             <p>No app key is baked into this build. Enter your own <code>api_id</code> and <code>api_hash</code> from Telegram.</p>
           </div>
@@ -235,9 +235,9 @@ function renderLogin() {
     <div class="shell">
       <div class="topbar">
         <div class="brand">
-          <img src="./icon.png" alt="MeghKeep" />
+          <img src="./icon.png" alt="MeghSilo" />
           <div class="brand-text">
-            <b>MeghKeep</b>
+            <b>MeghSilo</b>
             <small>Unlimited Cloud Drive</small>
           </div>
         </div>
@@ -245,8 +245,8 @@ function renderLogin() {
       <div class="content">
         <div class="auth-wrap">
           <div class="auth-hero">
-            <img src="./icon.png" alt="MeghKeep" />
-            <h1>MeghKeep</h1>
+            <img src="./icon.png" alt="MeghSilo" />
+            <h1>MeghSilo</h1>
             <p>Your unlimited private cloud drive powered by Telegram — synced seamlessly across your devices.</p>
           </div>
           ${inner}
@@ -452,7 +452,7 @@ function renderPhotosBackupCard() {
           ? `<div class="notice info">Gallery auto-backup runs on the Android app.</div>`
           : `
         <label class="switch-row">
-          <div><b>Auto-backup on app open</b><small>Checks selected albums when MeghKeep starts</small></div>
+          <div><b>Auto-backup on app open</b><small>Checks selected albums when MeghSilo starts</small></div>
           <input type="checkbox" id="chkBackupEnabled" ${mb.enabled ? 'checked' : ''} />
         </label>
         <label class="switch-row">
@@ -627,7 +627,7 @@ function renderSettingsTab() {
     <div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.4.0')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.4.1')}</small>
       </div>
       <p>
         ${
@@ -652,7 +652,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>Account</h2>
-      <p><b>${esc(u.name || 'Telegram User')}</b>${u.username ? ` (@${esc(u.username)})` : ''}<br/>Phone: ${esc(u.phone || '-')}<br/>Storage Channel: <b>${esc(state.channel?.title || 'MeghKeep')}</b></p>
+      <p><b>${esc(u.name || 'Telegram User')}</b>${u.username ? ` (@${esc(u.username)})` : ''}<br/>Phone: ${esc(u.phone || '-')}<br/>Storage Channel: <b>${esc(state.channel?.title || 'MeghSilo')}</b></p>
       <div class="row wrap">
         <button class="btn secondary grow" id="btnOpenKey">${state.apiSource === 'builtin' ? 'Custom API Key' : `API Key (${esc(state.apiId || '')})`}</button>
         <button class="btn danger" id="btnLogout">${icons.logout} Sign Out</button>
@@ -726,8 +726,8 @@ function renderSettingsTab() {
     </div>
 
     <div class="card">
-      <h2>About MeghKeep</h2>
-      <p>Version 0.4.0 · Unlimited personal cloud drive powered by Telegram.<br/>Not affiliated with Telegram.</p>
+      <h2>About MeghSilo</h2>
+      <p>Version 0.4.1 · Unlimited personal cloud drive powered by Telegram.<br/>Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }
@@ -874,11 +874,11 @@ function renderModal() {
 
 function renderMain() {
   const activeTx = (state.transfers || []).some((t) => t.status === 'active');
-  const title = activeTab === 'files' ? 'MeghKeep' : activeTab === 'transfers' ? 'Transfers' : activeTab === 'sync' ? 'Sync' : 'Settings';
+  const title = activeTab === 'files' ? 'MeghSilo' : activeTab === 'transfers' ? 'Transfers' : activeTab === 'sync' ? 'Sync' : 'Settings';
   const subtitle = state.connecting
     ? (state.offline ? 'Offline · showing cached files' : 'Connecting...')
     : state.user?.name
-      ? `${state.user.name} · ${state.channel?.title || 'MeghKeep'}`
+      ? `${state.user.name} · ${state.channel?.title || 'MeghSilo'}`
       : 'Connected';
 
   const tabHtml =
@@ -938,7 +938,7 @@ function render() {
   const prevCaret = (prevSearchFocused || prevBackupDestFocused) ? document.activeElement.selectionStart : null;
 
   if (state.status === 'booting') {
-    root.innerHTML = `<div class="shell"><div class="content" style="display:grid;place-items:center"><div style="text-align:center"><img src="./icon.png" width="64" height="64"/><p class="muted">Starting MeghKeep...</p></div></div></div>`;
+    root.innerHTML = `<div class="shell"><div class="content" style="display:grid;place-items:center"><div style="text-align:center"><img src="./icon.png" width="64" height="64"/><p class="muted">Starting MeghSilo...</p></div></div></div>`;
     return;
   }
   if (state.status === 'no-key' || modal?.kind === 'apikey') {
@@ -1441,7 +1441,7 @@ function bindEvents() {
     render();
   });
   on('btnLogout', 'click', async () => {
-    if (!confirm('Sign out of MeghKeep? Your files remain safely in Telegram.')) return;
+    if (!confirm('Sign out of MeghSilo? Your files remain safely in Telegram.')) return;
     await engine.logout();
     currentPath = '/';
     cachedChats = null;

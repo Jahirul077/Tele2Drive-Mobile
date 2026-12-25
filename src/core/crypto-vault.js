@@ -1,4 +1,4 @@
-// Optional AES-256-CTR file encryption vault for MeghKeep.
+// Optional AES-256-CTR file encryption vault for MeghSilo.
 // - Each file is encrypted with AES-256-CTR (16-byte IV, big-endian 128-bit counter).
 // - The 32-byte master key is stored in index.meta.cifra wrapped with the user's password
 //   via scrypt (N=32768, r=8, p=1, dkLen=32) + AES-256-GCM (12-byte IV, 16-byte tag).

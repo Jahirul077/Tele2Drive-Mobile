@@ -1,7 +1,7 @@
 {
-  "name": "meghkeep-mobile",
-  "version": "0.4.0",
-  "description": "MeghKeep - Unlimited Personal Cloud Drive for Android",
+  "name": "meghsilo-mobile",
+  "version": "0.4.1",
+  "description": "MeghSilo - Unlimited Personal Cloud Drive for Android",
   "type": "module",
   "private": true,
   "scripts": {

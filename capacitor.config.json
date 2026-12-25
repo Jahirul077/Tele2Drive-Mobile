@@ -1,6 +1,6 @@
 {
   "appId": "com.dimzfrantic.tele2drive.mobile",
-  "appName": "MeghKeep",
+  "appName": "MeghSilo",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"

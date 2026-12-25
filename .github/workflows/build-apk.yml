@@ -42,21 +42,33 @@ jobs:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: |
-          if [ -z "$TELEGRAM_API_ID" ]; then
-            echo "::warning::Secret TELEGRAM_API_ID is MISSING!"
-          elif ! echo "$TELEGRAM_API_ID" | tr -d '[:space:]' | grep -Eq '^[0-9]{5,12}$'; then
-            echo "::warning::Secret TELEGRAM_API_ID format is invalid (must be 5-12 digits only)."
-          else
-            echo "TELEGRAM_API_ID: OK"
-          fi
-          if [ -z "$TELEGRAM_API_HASH" ]; then
-            echo "::warning::Secret TELEGRAM_API_HASH is MISSING!"
-          elif ! echo "$TELEGRAM_API_HASH" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]' | grep -Eq '^[0-9a-f]{32}$'; then
-            echo "::warning::Secret TELEGRAM_API_HASH format is invalid (must be 32 hex chars)."
-          else
-            echo "TELEGRAM_API_HASH: OK"
-          fi
+          node << 'EOF'
+          const clean = (v) => String(v || '').trim().replace(/^["']|["']$/g, '').trim();
+          const id = clean(process.env.TELEGRAM_API_ID);
+          const hash = clean(process.env.TELEGRAM_API_HASH).toLowerCase();
+          console.log('TELEGRAM_API_ID -> present:', !!id, 'len:', id.length, 'digitsOnly:', /^\d+$/.test(id));
+          console.log('TELEGRAM_API_HASH -> present:', !!hash, 'len:', hash.length, 'hexOnly:', /^[0-9a-f]+$/.test(hash));
+          if (!id || !/^\d{4,15}$/.test(id)) {
+            console.error('::error::TELEGRAM_API_ID missing or invalid (must be 4-15 digits only).');
+            process.exit(1);
+          }
+          if (!hash || !/^[0-9a-f]{32}$/.test(hash)) {
+            console.error('::error::TELEGRAM_API_HASH missing or invalid (must be 32 hex chars).');
+            process.exit(1);
+          }
+          EOF
           npm run build
+          node << 'EOF'
+          const fs = require('fs'), path = require('path');
+          const dir = path.join('dist', 'assets');
+          const f = fs.readdirSync(dir).find((x) => /^index-.*\.js$/.test(x));
+          const js = fs.readFileSync(path.join(dir, f), 'utf8');
+          if (js.includes('function decodeBuiltinApi(){try{return null}')) {
+            console.error('::error::Built-in API key was NOT embedded in dist bundle!');
+            process.exit(1);
+          }
+          console.log('Verified: Built-in Telegram API key IS embedded in', f);
+          EOF
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
@@ -157,7 +169,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.version.outputs.tag }}
-          name: MeghKeep ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.version.outputs.tag }}
+          name: MeghSilo ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.version.outputs.tag }}
           files: |
             out-apk/Tele2Drive-Mobile.apk
             out-apk/latest.json
