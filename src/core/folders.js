@@ -1,4 +1,4 @@
-// Folders = private broadcast channels for MeghKeep.
+// Folders = private broadcast channels for MeghSilo.
 import { keyOf, parentOf, baseOf, extOf, norm } from './index-store.js';
 import { nomeSeguro, chaveDaParte, PASTA_RAIZ } from './sync.js';
 

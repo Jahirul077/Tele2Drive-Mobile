@@ -1,12 +1,12 @@
 {
-  "name": "meghkeep-mobile",
-  "version": "0.4.0",
-  "description": "MeghKeep - Unlimited Personal Cloud Drive for Android",
+  "name": "meghsilo-mobile",
+  "version": "0.4.1",
+  "description": "MeghSilo - Unlimited Personal Cloud Drive for Android",
   "type": "module",
   "private": true,
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
+    "dev": "node init && vite",
+    "build": "node init && vite build",
     "preview": "vite preview",
     "test": "node test/test-compat.mjs",
     "cap:sync": "cap sync android",

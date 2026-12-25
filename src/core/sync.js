@@ -1,4 +1,4 @@
-// Sync and 3-way index merge for MeghKeep.
+// Sync and 3-way index merge for MeghSilo.
 import { keyOf, extOf } from './index-store.js';
 
 export const PASTA_RAIZ = '/Telegram';

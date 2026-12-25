@@ -1,11 +1,11 @@
-// Browser/Capacitor WebView GramJS MTProto client for MeghKeep Cloud Drive.
+// Browser/Capacitor WebView GramJS MTProto client for MeghSilo Cloud Drive.
 import bigInt from 'big-integer';
 import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { computeCheck } from 'telegram/Password.js';
 import { applyCTR, createEncryptor } from './crypto-vault.js';
 
-export const CHANNEL_TITLE = 'MeghKeep';
+export const CHANNEL_TITLE = 'MeghSilo';
 export const CHANNEL_MARK = '#teledisco-v1';
 export const INDEX_FILE_NAME = 'teledisco-indice.json';
 export const PART_LIMIT = 1900 * 1024 * 1024; // 1.9 GB split limit (matches desktop)
@@ -43,8 +43,8 @@ export class TelegramStorage {
       connectionRetries: 8,
       autoReconnect: true,
       useWSS: true,
-      deviceModel: 'MeghKeep Mobile',
-      appVersion: '0.4.0',
+      deviceModel: 'MeghSilo Mobile',
+      appVersion: '0.4.1',
       systemVersion: 'Android',
     });
     this.client.setLogLevel('error');
@@ -203,7 +203,7 @@ export class TelegramStorage {
     const res = await this.client.invoke(
       new Api.channels.CreateChannel({
         title: CHANNEL_TITLE,
-        about: `MeghKeep cloud storage. Do not delete the messages here. ${CHANNEL_MARK}`,
+        about: `MeghSilo cloud storage. Do not delete the messages here. ${CHANNEL_MARK}`,
         broadcast: true,
       })
     );
@@ -431,7 +431,7 @@ export class TelegramStorage {
     const res = await this.client.invoke(
       new Api.channels.CreateChannel({
         title: String(titulo).slice(0, 128),
-        about: 'MeghKeep folder. Whatever you send here shows up in the folder on your devices. #teledisco-pasta',
+        about: 'MeghSilo folder. Whatever you send here shows up in the folder on your devices. #teledisco-pasta',
         broadcast: true,
       })
     );
@@ -849,8 +849,8 @@ export async function validateApiKey(apiId, apiHash) {
     connectionRetries: 1,
     autoReconnect: false,
     useWSS: true,
-    deviceModel: 'MeghKeep Mobile',
-    appVersion: '0.4.0',
+    deviceModel: 'MeghSilo Mobile',
+    appVersion: '0.4.1',
     systemVersion: 'Android',
   });
   c.setLogLevel('error');

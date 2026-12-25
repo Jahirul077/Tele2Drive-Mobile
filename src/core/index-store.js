@@ -1,4 +1,4 @@
-// File/folder index store for MeghKeep.
+// File/folder index store for MeghSilo.
 // Uses an async persistence callback (saveFn) instead of Node fs.
 
 export function norm(p) {

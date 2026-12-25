@@ -1,5 +1,5 @@
 // Lightweight Auto Sync (Option 2): scans selected Android MediaStore albums
-// when the app opens (or manually triggered) and uploads new photos/videos to MeghKeep.
+// when the app opens (or manually triggered) and uploads new photos/videos to MeghSilo.
 // Zero background service — battery friendly!
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { norm } from './index-store.js';
