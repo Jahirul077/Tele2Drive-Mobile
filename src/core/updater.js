@@ -1,13 +1,16 @@
 // In-app updater powered by GitHub Releases (Jahirul077/Tele2Drive-Mobile).
-// Checks for newer versions, downloads the APK with live progress, and triggers
-// Android's native package installer for one-tap in-place updates.
+// Uses rate-limit-free endpoints (releases/latest/download/latest.json & raw package.json)
+// instead of relying only on api.github.com, avoiding HTTP 403 rate limits on mobile/shared IPs.
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 const AppUpdater = registerPlugin('AppUpdater');
 
 export const REPO = 'Jahirul077/Tele2Drive-Mobile';
-export const FALLBACK_VERSION = '0.2.1';
+export const FALLBACK_VERSION = '0.2.2';
 const CHECK_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
+const LATEST_JSON_URL = `https://github.com/${REPO}/releases/latest/download/latest.json`;
+const DIRECT_APK_URL = `https://github.com/${REPO}/releases/latest/download/Tele2Drive-Mobile.apk`;
+const RAW_PKG_URL = `https://raw.githubusercontent.com/${REPO}/main/package.json`;
 
 export function parseVersion(v) {
   return String(v || '')
@@ -77,6 +80,72 @@ export class UpdaterManager {
     this.e._emit();
   }
 
+  async _fetchLatestReleaseInfo() {
+    const bust = `?t=${Date.now()}`;
+    // 1) Primary: static latest.json on GitHub Releases (NO API rate limit!)
+    try {
+      const res = await fetch(LATEST_JSON_URL + bust, { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        const version = String(data.version || data.tag || '').replace(/^v/i, '').trim();
+        if (version && data.url) {
+          return {
+            tag: data.tag || `v${version}`,
+            version,
+            url: data.url,
+            size: Number(data.size) || 0,
+            notes: String(data.notes || ''),
+            htmlUrl: `https://github.com/${REPO}/releases/latest`,
+          };
+        }
+      }
+    } catch {}
+
+    // 2) Fallback: raw package.json on GitHub (NO API rate limit!)
+    try {
+      const res = await fetch(RAW_PKG_URL + bust, { cache: 'no-store' });
+      if (res.ok) {
+        const pkg = await res.json();
+        const version = String(pkg.version || '').replace(/^v/i, '').trim();
+        if (version) {
+          return {
+            tag: `v${version}`,
+            version,
+            url: DIRECT_APK_URL,
+            size: 0,
+            notes: '',
+            htmlUrl: `https://github.com/${REPO}/releases/latest`,
+          };
+        }
+      }
+    } catch {}
+
+    // 3) Last fallback: GitHub REST API (subject to 60/hr IP rate limit)
+    const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
+      headers: { Accept: 'application/vnd.github+json' },
+    });
+    if (res.status === 404) return null;
+    if (res.status === 403) {
+      throw new Error('GitHub rate limit reached. Try again in a few minutes.');
+    }
+    if (!res.ok) throw new Error(`Update check failed (HTTP ${res.status})`);
+    const rel = await res.json();
+    const tag = String(rel.tag_name || '').trim();
+    const version = tag.replace(/^v/i, '');
+    const apkAsset = (rel.assets || []).find(
+      (a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.apk')
+    );
+    if (!apkAsset) return null;
+    return {
+      tag,
+      version,
+      url: apkAsset.browser_download_url,
+      size: apkAsset.size || 0,
+      notes: String(rel.body || '').slice(0, 600),
+      htmlUrl: rel.html_url || `https://github.com/${REPO}/releases/latest`,
+    };
+  }
+
   async check({ force = false } = {}) {
     if (this.checking) return this.available;
     if (!force && this.lastCheck && Date.now() - this.lastCheck < CHECK_INTERVAL_MS) {
@@ -86,33 +155,13 @@ export class UpdaterManager {
     this.lastError = null;
     this.e._emit();
     try {
-      const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
-        headers: { Accept: 'application/vnd.github+json' },
-      });
+      const latest = await this._fetchLatestReleaseInfo();
       this.lastCheck = Date.now();
       this.e.config.updateLastCheck = this.lastCheck;
       await this.e._saveConfig();
-      if (res.status === 404) {
-        this.available = null;
-        return null;
-      }
-      if (!res.ok) throw new Error(`GitHub returned HTTP ${res.status}`);
-      const rel = await res.json();
-      const tag = String(rel.tag_name || '').trim();
-      const version = tag.replace(/^v/i, '');
-      const apkAsset = (rel.assets || []).find((a) =>
-        typeof a.name === 'string' && a.name.toLowerCase().endsWith('.apk')
-      );
-      if (apkAsset && isNewerVersion(version, this.currentVersion)) {
-        this.available = {
-          tag,
-          version,
-          url: apkAsset.browser_download_url,
-          size: apkAsset.size || 0,
-          notes: String(rel.body || '').slice(0, 600),
-          htmlUrl: rel.html_url || `https://github.com/${REPO}/releases/latest`,
-        };
-        if (this.dismissedTag && this.dismissedTag !== tag) {
+      if (latest && isNewerVersion(latest.version, this.currentVersion)) {
+        this.available = latest;
+        if (this.dismissedTag && this.dismissedTag !== latest.tag) {
           this.dismissedTag = null;
         }
       } else {

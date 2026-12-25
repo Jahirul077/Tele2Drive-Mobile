@@ -547,7 +547,7 @@ function renderUpdateBanner() {
                <button class="btn small primary grow" id="btnUpdateCached">Install Update</button>
              </div>`
           : !up.downloading
-            ? `<button class="btn small primary full" id="btnUpdateNow">${icons.download} Update Now (${fmtBytes(av.size)})</button>`
+            ? `<button class="btn small primary full" id="btnUpdateNow">${icons.download} Update Now${av.size > 0 ? ` (${fmtBytes(av.size)})` : ''}</button>`
             : ''
       }
     </div>
@@ -562,7 +562,7 @@ function renderSettingsTab() {
     <div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.2.0')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.2.2')}</small>
       </div>
       <p>
         ${
@@ -636,7 +636,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>About Tele2Drive Mobile</h2>
-      <p>Version 0.2.1 · Compatible with Tele2Drive desktop (<code>#teledisco-v1</code>).<br/>Based on Tele2Drive by dimzfrantic & Xerife TeleDisco by Xerife Tech. Not affiliated with Telegram.</p>
+      <p>Version 0.2.2 · Compatible with Tele2Drive desktop (<code>#teledisco-v1</code>).<br/>Based on Tele2Drive by dimzfrantic & Xerife TeleDisco by Xerife Tech. Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }

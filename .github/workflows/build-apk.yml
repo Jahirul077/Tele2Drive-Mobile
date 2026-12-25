@@ -79,10 +79,22 @@ jobs:
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
 
-      - name: Copy APK with clean name
+      - name: Copy APK and generate latest.json metadata
         run: |
           mkdir -p out-apk
           cp android/app/build/outputs/apk/debug/app-debug.apk out-apk/Tele2Drive-Mobile.apk
+          SIZE=$(stat -c%s out-apk/Tele2Drive-Mobile.apk)
+          VER="${{ steps.version.outputs.version }}"
+          TAG="${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.version.outputs.tag }}"
+          cat > out-apk/latest.json <<EOF
+          {
+            "tag": "$TAG",
+            "version": "$VER",
+            "url": "https://github.com/${{ github.repository }}/releases/download/$TAG/Tele2Drive-Mobile.apk",
+            "size": $SIZE
+          }
+          EOF
+          cat out-apk/latest.json
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
@@ -92,13 +104,15 @@ jobs:
           retention-days: 30
 
       # Publish/update GitHub Release on every push to main or v* tag so the
-      # in-app updater always has a direct, public latest APK download URL.
+      # in-app updater always has a direct, rate-limit-free latest APK + latest.json URL.
       - name: Publish GitHub Release for In-App Updater
         if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.version.outputs.tag }}
           name: Tele2Drive Mobile ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.version.outputs.tag }}
-          files: out-apk/Tele2Drive-Mobile.apk
+          files: |
+            out-apk/Tele2Drive-Mobile.apk
+            out-apk/latest.json
           generate_release_notes: true
           make_latest: true
