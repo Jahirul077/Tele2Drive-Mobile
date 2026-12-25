@@ -44,7 +44,7 @@ export async function initNativeUI(onBack, onResume) {
 export async function saveBlobToDevice(blob, fileName) {
   if (Capacitor.isNativePlatform()) {
     const data = await blobToBase64(blob);
-    const safePath = `Tele2Drive/${fileName}`;
+    const safePath = `MeghKeep/${fileName}`;
     await Filesystem.writeFile({
       path: safePath,
       data,

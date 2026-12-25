@@ -1,4 +1,4 @@
-// Sync and 3-way index merge compatible with Tele2Drive desktop (src/sync.js).
+// Sync and 3-way index merge for MeghKeep.
 import { keyOf, extOf } from './index-store.js';
 
 export const PASTA_RAIZ = '/Telegram';
@@ -190,7 +190,7 @@ function mergeMeta(base, local, remote) {
 
 const TOMBSTONE_TTL_MS = 30 * 24 * 3600 * 1000;
 
-/** 3-way merge matching Tele2Drive desktop mesclarIndices(). */
+/** 3-way merge for multi-device index synchronization. */
 export function mesclarIndices(base, local, remote) {
   const toMap = (j) => new Map((j?.nodes || []).filter((n) => n.path !== '/').map((n) => [keyOf(n.path), n]));
   const B = toMap(base);

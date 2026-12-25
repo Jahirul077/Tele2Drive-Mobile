@@ -6,7 +6,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 const AppUpdater = registerPlugin('AppUpdater');
 
 export const REPO = 'Jahirul077/Tele2Drive-Mobile';
-export const FALLBACK_VERSION = '0.3.3';
+export const FALLBACK_VERSION = '0.4.0';
 const CHECK_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 const LATEST_JSON_URL = `https://github.com/${REPO}/releases/latest/download/latest.json`;
 const DIRECT_APK_URL = `https://github.com/${REPO}/releases/latest/download/Tele2Drive-Mobile.apk`;
@@ -201,7 +201,7 @@ export class UpdaterManager {
       const r = await AppUpdater.downloadAndInstall({ url: this.available.url });
       if (r?.needPermission) {
         this.needPermission = true;
-        this.lastError = 'Allow "Install unknown apps" for Tele2Drive, then tap Install Update.';
+        this.lastError = 'Allow "Install unknown apps" for MeghKeep, then tap Install Update.';
       }
     } catch (err) {
       this.lastError = err.message || 'Download failed';
@@ -225,7 +225,7 @@ export class UpdaterManager {
       const r = await AppUpdater.installCachedApk();
       if (r?.needPermission) {
         this.needPermission = true;
-        this.lastError = 'Allow "Install unknown apps" for Tele2Drive first.';
+        this.lastError = 'Allow "Install unknown apps" for MeghKeep first.';
       }
     } catch (err) {
       this.lastError = err.message || 'Could not start installer';

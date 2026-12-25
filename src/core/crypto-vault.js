@@ -1,4 +1,4 @@
-// Optional file encryption compatible byte-for-byte with Tele2Drive desktop (src/cifra.js).
+// Optional AES-256-CTR file encryption vault for MeghKeep.
 // - Each file is encrypted with AES-256-CTR (16-byte IV, big-endian 128-bit counter).
 // - The 32-byte master key is stored in index.meta.cifra wrapped with the user's password
 //   via scrypt (N=32768, r=8, p=1, dkLen=32) + AES-256-GCM (12-byte IV, 16-byte tag).
@@ -55,7 +55,7 @@ export function deriveKey(password, saltBytes) {
   return scrypt(pwd, saltBytes, SCRYPT_PARAMS);
 }
 
-/** Short key fingerprint matching Tele2Drive desktop idChave(). */
+/** Short key fingerprint for matching the account vault key. */
 export function keyId(masterKey) {
   return bytesToHex(sha256(concatBytes(ID_PREFIX, masterKey))).slice(0, 16);
 }

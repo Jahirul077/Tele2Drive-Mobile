@@ -1,4 +1,4 @@
-// File/folder index compatible with Tele2Drive desktop (src/index-store.js).
+// File/folder index store for MeghKeep.
 // Uses an async persistence callback (saveFn) instead of Node fs.
 
 export function norm(p) {

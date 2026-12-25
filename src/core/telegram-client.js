@@ -1,11 +1,11 @@
-// Browser/Capacitor WebView GramJS MTProto client compatible with Tele2Drive desktop (src/telegram.js).
+// Browser/Capacitor WebView GramJS MTProto client for MeghKeep Cloud Drive.
 import bigInt from 'big-integer';
 import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { computeCheck } from 'telegram/Password.js';
 import { applyCTR, createEncryptor } from './crypto-vault.js';
 
-export const CHANNEL_TITLE = 'Tele2Drive';
+export const CHANNEL_TITLE = 'MeghKeep';
 export const CHANNEL_MARK = '#teledisco-v1';
 export const INDEX_FILE_NAME = 'teledisco-indice.json';
 export const PART_LIMIT = 1900 * 1024 * 1024; // 1.9 GB split limit (matches desktop)
@@ -43,8 +43,8 @@ export class TelegramStorage {
       connectionRetries: 8,
       autoReconnect: true,
       useWSS: true,
-      deviceModel: 'Skygram Mobile',
-      appVersion: '0.3.3',
+      deviceModel: 'MeghKeep Mobile',
+      appVersion: '0.4.0',
       systemVersion: 'Android',
     });
     this.client.setLogLevel('error');
@@ -190,7 +190,7 @@ export class TelegramStorage {
     }
     for await (const d of this.client.iterDialogs({ limit: 500 })) {
       const ent = d.entity;
-      if (ent instanceof Api.Channel && ent.creator && ent.title === CHANNEL_TITLE) {
+      if (ent instanceof Api.Channel && ent.creator) {
         try {
           const full = await this.client.invoke(new Api.channels.GetFullChannel({ channel: ent }));
           if ((full.fullChat.about || '').includes(CHANNEL_MARK)) {
@@ -203,7 +203,7 @@ export class TelegramStorage {
     const res = await this.client.invoke(
       new Api.channels.CreateChannel({
         title: CHANNEL_TITLE,
-        about: `Tele2Drive storage. Do not delete the messages here. ${CHANNEL_MARK}`,
+        about: `MeghKeep cloud storage. Do not delete the messages here. ${CHANNEL_MARK}`,
         broadcast: true,
       })
     );
@@ -431,7 +431,7 @@ export class TelegramStorage {
     const res = await this.client.invoke(
       new Api.channels.CreateChannel({
         title: String(titulo).slice(0, 128),
-        about: 'Tele2Drive folder. Whatever you send here shows up in the folder on your devices. #teledisco-pasta',
+        about: 'MeghKeep folder. Whatever you send here shows up in the folder on your devices. #teledisco-pasta',
         broadcast: true,
       })
     );
@@ -849,8 +849,8 @@ export async function validateApiKey(apiId, apiHash) {
     connectionRetries: 1,
     autoReconnect: false,
     useWSS: true,
-    deviceModel: 'Tele2Drive Mobile',
-    appVersion: '0.1.0',
+    deviceModel: 'MeghKeep Mobile',
+    appVersion: '0.4.0',
     systemVersion: 'Android',
   });
   c.setLogLevel('error');

@@ -1,4 +1,4 @@
-// Folders = private broadcast channels, compatible with Tele2Drive desktop (src/pastas.js).
+// Folders = private broadcast channels for MeghKeep.
 import { keyOf, parentOf, baseOf, extOf, norm } from './index-store.js';
 import { nomeSeguro, chaveDaParte, PASTA_RAIZ } from './sync.js';
 

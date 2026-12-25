@@ -1,4 +1,4 @@
-// Main engine for Tele2Drive Mobile: ties Telegram, IndexStore, Sync, Folders, and Encryption Vault together.
+// Main engine for MeghKeep: ties Telegram, IndexStore, Sync, Folders, and Encryption Vault together.
 import QRCode from 'qrcode';
 import { IndexStore, norm, baseOf, tagParte } from './index-store.js';
 import { TelegramStorage, guessMime } from './telegram-client.js';
@@ -372,8 +372,8 @@ export class MobileEngine {
     this.log('Signed in as', this.user.name || this.user.phone);
     const ch = await withTimeout(this.tg.ensureChannel(this.config.channel), 60000);
     if (ch.created) this.log('Created private channel:', ch.title);
-    else this.log('Connected to channel:', ch.title || 'Tele2Drive');
-    this.config.channel = { id: ch.id, hash: ch.hash, title: ch.title || 'Tele2Drive' };
+    else this.log('Connected to channel:', ch.title || 'MeghKeep');
+    this.config.channel = { id: ch.id, hash: ch.hash, title: ch.title || 'MeghKeep' };
     await this._saveConfig();
     await this._loadIndex(ch.created);
     this._loadMasterKey();
