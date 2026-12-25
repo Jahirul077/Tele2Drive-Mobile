@@ -4,6 +4,7 @@ import { validateApiKey } from '../core/telegram-client.js';
 import { baseOf, norm } from '../core/index-store.js';
 import { icons, iconForFile } from './icons.js';
 import { initNativeUI, saveBlobToDevice, shareBlob } from './native.js';
+import { GalleryLightbox } from './lightbox.js';
 
 const root = document.getElementById('app');
 
@@ -20,6 +21,11 @@ let busyFlag = false;
 const engine = new MobileEngine((next) => {
   state = next;
   render();
+});
+
+const lightbox = new GalleryLightbox({
+  engine,
+  onToast: (msg, err) => toast(msg, err),
 });
 
 function esc(s) {
@@ -64,6 +70,10 @@ function closeModal() {
 }
 
 function handleHardwareBack() {
+  if (lightbox.isOpen()) {
+    lightbox.close();
+    return true;
+  }
   if (modal) {
     closeModal();
     return true;
@@ -348,10 +358,97 @@ function renderTransfersTab() {
   </div>`;
 }
 
+function renderPhotosBackupCard() {
+  const mb = state.mediaBackup || {};
+  const albums = mb.albums || [];
+  const selectedIds = new Set(mb.albumIds || []);
+  const prog = mb.progress;
+  const pct = prog && prog.total > 0 ? Math.min(100, Math.round((prog.done / prog.total) * 100)) : 0;
+
+  return `
+    <div class="card">
+      <div class="row">
+        <h2 class="grow">Photos Auto-Backup</h2>
+        ${mb.backedUpCount ? `<small class="muted">${mb.backedUpCount} saved</small>` : ''}
+      </div>
+      <p>Automatically backs up new photos from selected phone folders whenever you open the app (no background service, battery friendly).</p>
+      ${
+        !mb.available
+          ? `<div class="notice info">Gallery auto-backup runs on the Android app.</div>`
+          : `
+        <label class="switch-row">
+          <div><b>Auto-backup on app open</b><small>Checks selected albums when Tele2Drive starts</small></div>
+          <input type="checkbox" id="chkBackupEnabled" ${mb.enabled ? 'checked' : ''} />
+        </label>
+        <label class="switch-row">
+          <div><b>Wi-Fi Only</b><small>Avoid using mobile data for backups</small></div>
+          <input type="checkbox" id="chkBackupWifi" ${mb.wifiOnly ? 'checked' : ''} />
+        </label>
+        <label class="switch-row">
+          <div><b>Include Videos</b><small>Also back up videos in selected albums</small></div>
+          <input type="checkbox" id="chkBackupVideos" ${mb.includeVideos ? 'checked' : ''} />
+        </label>
+        <label class="field">
+          Destination folder in Drive
+          <div class="row">
+            <input id="inpBackupDest" type="text" value="${esc(mb.destFolder || '/Mobile Photos')}" placeholder="/Mobile Photos" />
+            <button class="btn small secondary" id="btnSaveBackupDest">Save</button>
+          </div>
+        </label>
+
+        <div class="row">
+          <span class="muted" style="font-size:12.5px;flex:1">Phone albums (${selectedIds.size} selected)</span>
+          <button class="btn small secondary" id="btnLoadAlbums">${albums.length ? 'Refresh Albums' : 'Select Albums'}</button>
+        </div>
+        ${
+          albums.length
+            ? `<div id="albumPickerList">
+                 ${albums
+                   .map(
+                     (a) => `
+                   <label class="check-row">
+                     <input type="checkbox" data-album-id="${esc(a.id)}" ${selectedIds.has(a.id) ? 'checked' : ''} />
+                     <div class="check-meta">
+                       <b>${esc(a.name)}</b>
+                       <small>${a.count} item(s)</small>
+                     </div>
+                   </label>`
+                   )
+                   .join('')}
+               </div>
+               <button class="btn secondary small full" id="btnSaveAlbums">Save Album Selection</button>`
+            : ''
+        }
+
+        ${
+          mb.running && prog
+            ? `<div class="notice info">
+                 <div style="margin-bottom:5px"><b>Backing up ${prog.done}/${prog.total || '?'}</b> · ${esc(prog.currentName || 'Scanning...')}</div>
+                 <div class="bar"><i style="width:${pct}%"></i></div>
+               </div>`
+            : mb.lastStatus
+              ? `<p class="muted" style="font-size:12px">${esc(mb.lastStatus)}</p>`
+              : `<p class="muted" style="font-size:12px">Last backup: <b>${fmtTime(mb.lastRun)}</b></p>`
+        }
+
+        <div class="row">
+          ${
+            mb.running
+              ? `<button class="btn danger full" id="btnBackupStop">${icons.x} Stop Backup</button>`
+              : `<button class="btn primary full" id="btnBackupNow">${icons.upload} Backup Now</button>`
+          }
+        </div>
+      `
+      }
+    </div>
+  `;
+}
+
 function renderSyncTab() {
   const sy = state.sync || {};
   const folders = sy.folders || [];
   return `<div class="stack">
+    ${renderPhotosBackupCard()}
     <div class="card">
       <h2>Sync with Desktop & Telegram</h2>
       <p>Last sync: <b>${fmtTime(sy.lastSync)}</b><br/>Last remote check: <b>${fmtTime(sy.lastCheck)}</b></p>
@@ -462,7 +559,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>About Tele2Drive Mobile</h2>
-      <p>Version 0.1.0 · Compatible with Tele2Drive desktop (<code>#teledisco-v1</code>).<br/>Based on Tele2Drive by dimzfrantic & Xerife TeleDisco by Xerife Tech. Not affiliated with Telegram.</p>
+      <p>Version 0.2.0 · Compatible with Tele2Drive desktop (<code>#teledisco-v1</code>).<br/>Based on Tele2Drive by dimzfrantic & Xerife TeleDisco by Xerife Tech. Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }
@@ -655,26 +752,23 @@ function render() {
   }
 }
 
-async function openPreview(node) {
-  const name = baseOf(node.path);
-  modal = { kind: 'preview', name, node, mime: '', previewUrl: null, blob: null, text: undefined, error: null };
-  render();
-  try {
-    const res = await engine.downloadFile(node);
-    if (!modal || modal.kind !== 'preview' || modal.node.path !== node.path) return;
-    modal.blob = res.blob;
-    modal.mime = res.mime;
-    if (res.mime.startsWith('text/') || res.mime === 'application/json') {
-      modal.text = (await res.blob.text()).slice(0, 60000);
-    } else if (/^(image|video|audio)\//.test(res.mime)) {
-      modal.previewUrl = URL.createObjectURL(res.blob);
-    }
-    render();
-  } catch (e) {
-    if (modal && modal.kind === 'preview') {
-      modal.error = e.message;
-      render();
-    }
+function currentFileItems() {
+  const list = searchQuery.trim()
+    ? engine.index.search(searchQuery)
+    : engine.index.list(currentPath).sort((a, b) => {
+        if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
+        return baseOf(a.path).localeCompare(baseOf(b.path));
+      });
+  return list.filter((n) => n.type === 'file');
+}
+
+function openPreview(node) {
+  const files = currentFileItems();
+  const idx = files.findIndex((f) => f.path === node.path);
+  if (idx >= 0) {
+    lightbox.open(files, idx);
+  } else {
+    lightbox.open([node], 0);
   }
 }
 
@@ -886,6 +980,66 @@ function bindEvents() {
     el.addEventListener('click', () => engine.cancelTransfer(el.dataset.cancelTx))
   );
 
+  // Photos Auto-Backup (Option 2)
+  on('chkBackupEnabled', 'change', async (e) => {
+    const enabled = e.target.checked;
+    try {
+      if (enabled && !engine.mediaBackup.permissionGranted) {
+        const p = await engine.mediaBackup.requestPermission();
+        if (!p.granted) {
+          e.target.checked = false;
+          toast('Photos permission is required for Auto-Backup.', true);
+          return;
+        }
+      }
+      await engine.mediaBackup.updateSettings({ enabled });
+      if (enabled && !engine.mediaBackup.settings.albumIds.length) {
+        await engine.mediaBackup.loadAlbums();
+      }
+      toast(enabled ? 'Auto-backup enabled (runs when app opens).' : 'Auto-backup disabled.');
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+  on('chkBackupWifi', 'change', (e) => engine.mediaBackup.updateSettings({ wifiOnly: e.target.checked }));
+  on('chkBackupVideos', 'change', async (e) => {
+    await engine.mediaBackup.updateSettings({ includeVideos: e.target.checked });
+    if (engine.mediaBackup.albums.length) {
+      engine.mediaBackup.loadAlbums().catch(() => {});
+    }
+  });
+  on('btnSaveBackupDest', 'click', async () => {
+    const val = document.getElementById('inpBackupDest')?.value.trim() || '/Mobile Photos';
+    await engine.mediaBackup.updateSettings({ destFolder: norm(val) });
+    toast('Backup folder saved.');
+  });
+  on('btnLoadAlbums', 'click', async () => {
+    try {
+      await engine.mediaBackup.loadAlbums();
+      toast('Albums loaded.');
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+  on('btnSaveAlbums', 'click', async () => {
+    const ids = [];
+    document.querySelectorAll('[data-album-id]').forEach((cb) => {
+      if (cb.checked) ids.push(cb.dataset.albumId);
+    });
+    await engine.mediaBackup.updateSettings({ albumIds: ids });
+    toast(`Saved ${ids.length} album(s).`);
+  });
+  on('btnBackupNow', 'click', async () => {
+    try {
+      const n = await engine.mediaBackup.runBackup({ manual: true });
+      if (n > 0) toast(`Backed up ${n} new item(s).`);
+      else if (engine.mediaBackup.lastStatus) toast(engine.mediaBackup.lastStatus);
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+  on('btnBackupStop', 'click', () => engine.mediaBackup.cancel());
+
   // Sync
   on('btnSyncNow', 'click', async () => {
     try {
@@ -1029,7 +1183,10 @@ function bindEvents() {
 
   // Node Actions
   const mNode = modal?.node;
-  on('actPreview', 'click', () => mNode && openPreview(mNode));
+  on('actPreview', 'click', () => {
+    closeModal();
+    if (mNode) openPreview(mNode);
+  });
   on('actDownload', 'click', () => {
     closeModal();
     if (mNode) downloadAndSave(mNode);

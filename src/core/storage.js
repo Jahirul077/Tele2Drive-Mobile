@@ -118,4 +118,13 @@ export class StorageAdapter {
   async saveBaseIndex(json) {
     await idbSet('indice_base_json', json);
   }
+
+  async loadBackupLedger() {
+    const data = await idbGet('media_backup_ledger_v1');
+    return data && typeof data === 'object' ? data : {};
+  }
+
+  async saveBackupLedger(ledger) {
+    await idbSet('media_backup_ledger_v1', ledger || {});
+  }
 }

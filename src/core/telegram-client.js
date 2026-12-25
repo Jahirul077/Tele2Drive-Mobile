@@ -288,8 +288,24 @@ export class TelegramStorage {
 
   /** Uploads a Blob/File (auto-splits >1.9 GB into multiple parts). */
   async uploadBlob({ blob, fileName, remotePath, ref, encryptKey, onProgress, isCancelled }) {
-    const totalSize = blob.size;
-    if (totalSize === 0) throw new Error('Empty files cannot be uploaded to Telegram.');
+    return this.uploadChunkedSource({
+      totalSize: blob.size,
+      fileName,
+      remotePath,
+      ref,
+      encryptKey,
+      onProgress,
+      isCancelled,
+      readChunk: async (offset, length) => {
+        const ab = await blob.slice(offset, Math.min(offset + length, blob.size)).arrayBuffer();
+        return new Uint8Array(ab);
+      },
+    });
+  }
+
+  /** Uploads from any random-access chunk reader (Blob or native Android ContentResolver). */
+  async uploadChunkedSource({ totalSize, readChunk, fileName, remotePath, ref, encryptKey, onProgress, isCancelled }) {
+    if (!totalSize || totalSize <= 0) throw new Error('Empty files cannot be uploaded to Telegram.');
     const numParts = Math.ceil(totalSize / PART_LIMIT);
     const parts = [];
     let uploadedBefore = 0;
@@ -322,9 +338,10 @@ export class TelegramStorage {
 
       for (let off = start; off < end; off += UP_PARTE) {
         if (isCancelled && isCancelled()) throw Object.assign(new Error('Upload cancelled'), { cancelled: true });
-        const slice = blob.slice(off, Math.min(off + UP_PARTE, end));
-        const ab = await slice.arrayBuffer();
-        await uploader.pushChunk(new Uint8Array(ab));
+        const len = Math.min(UP_PARTE, end - off);
+        const chunk = await readChunk(off, len);
+        if (!chunk || !chunk.length) break;
+        await uploader.pushChunk(chunk);
       }
 
       const res = await uploader.finish(caption);

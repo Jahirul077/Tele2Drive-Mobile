@@ -1,0 +1,281 @@
+// Lightweight Auto Sync (Option 2): scans selected Android MediaStore albums
+// when the app opens (or manually triggered) and uploads new photos/videos to Tele2Drive.
+// Zero background service — battery friendly!
+import { Capacitor, registerPlugin } from '@capacitor/core';
+import { norm } from './index-store.js';
+import { nomeSeguro } from './sync.js';
+import { base64ToBytes } from './crypto-vault.js';
+
+const MediaBackup = registerPlugin('MediaBackup');
+
+const DEFAULT_SETTINGS = {
+  enabled: false,
+  wifiOnly: true,
+  includeVideos: false,
+  destFolder: '/Mobile Photos',
+  albumIds: [],
+  lastRun: null,
+};
+
+function ledgerKey(item) {
+  return `${item.id}|${item.size}|${item.dateModified}`;
+}
+
+function monthFolder(tsMs) {
+  const d = new Date(tsMs || Date.now());
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+export function isNativeMediaAvailable() {
+  return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+}
+
+export class MediaBackupManager {
+  constructor(engine) {
+    this.e = engine;
+    this.ledger = {};
+    this.albums = [];
+    this.running = false;
+    this.cancelled = false;
+    this.progress = null; // { done, total, currentName, uploaded, failed, skipped }
+    this.permissionGranted = false;
+    this.partialOnly = false;
+    this.lastStatus = '';
+  }
+
+  get settings() {
+    if (!this.e.config.mediaBackup) {
+      this.e.config.mediaBackup = { ...DEFAULT_SETTINGS };
+    }
+    return { ...DEFAULT_SETTINGS, ...this.e.config.mediaBackup };
+  }
+
+  info() {
+    const s = this.settings;
+    return {
+      available: isNativeMediaAvailable(),
+      enabled: !!s.enabled,
+      wifiOnly: s.wifiOnly !== false,
+      includeVideos: !!s.includeVideos,
+      destFolder: s.destFolder || '/Mobile Photos',
+      albumIds: Array.isArray(s.albumIds) ? s.albumIds : [],
+      lastRun: s.lastRun || null,
+      backedUpCount: Object.keys(this.ledger).length,
+      albums: this.albums,
+      permissionGranted: this.permissionGranted,
+      partialOnly: this.partialOnly,
+      running: this.running,
+      progress: this.progress,
+      lastStatus: this.lastStatus,
+    };
+  }
+
+  async init() {
+    this.ledger = await this.e.storage.loadBackupLedger();
+    if (!isNativeMediaAvailable()) return;
+    try {
+      const st = await MediaBackup.checkStatus();
+      this.permissionGranted = !!st.granted;
+      this.partialOnly = !!st.partial;
+    } catch {}
+  }
+
+  async updateSettings(patch) {
+    this.e.config.mediaBackup = { ...this.settings, ...patch };
+    await this.e._saveConfig();
+    this.e._emit();
+  }
+
+  async requestPermission() {
+    if (!isNativeMediaAvailable()) throw new Error('Photos auto-backup is available on Android.');
+    const r = await MediaBackup.requestMediaPermissions();
+    this.permissionGranted = !!r.granted;
+    this.partialOnly = !!r.partial;
+    this.e._emit();
+    return r;
+  }
+
+  async loadAlbums() {
+    if (!isNativeMediaAvailable()) return [];
+    if (!this.permissionGranted) {
+      const perm = await this.requestPermission();
+      if (!perm.granted) throw new Error('Photos permission denied.');
+    }
+    const r = await MediaBackup.listAlbums({ includeVideos: this.settings.includeVideos });
+    this.albums = r.albums || [];
+    // First time: auto-select Camera album if nothing selected yet
+    if (!this.settings.albumIds.length && this.albums.length) {
+      const cam = this.albums.find((a) => /^camera$/i.test(a.name));
+      if (cam) {
+        await this.updateSettings({ albumIds: [cam.id] });
+      }
+    }
+    this.e._emit();
+    return this.albums;
+  }
+
+  cancel() {
+    if (this.running) {
+      this.cancelled = true;
+      this.lastStatus = 'Stopping backup...';
+      this.e._emit();
+    }
+  }
+
+  async runBackup({ manual = false } = {}) {
+    if (!isNativeMediaAvailable() || this.running || !this.e.tg || !this.e.tg.peer) return 0;
+    const s = this.settings;
+    if (!manual && !s.enabled) return 0;
+    if (!s.albumIds.length) {
+      if (manual) this.lastStatus = 'Select at least one album first.';
+      this.e._emit();
+      return 0;
+    }
+
+    try {
+      const st = await MediaBackup.checkStatus();
+      this.permissionGranted = !!st.granted;
+      this.partialOnly = !!st.partial;
+      if (!st.granted) {
+        if (manual) {
+          const p = await this.requestPermission();
+          if (!p.granted) {
+            this.lastStatus = 'Photos permission is required.';
+            this.e._emit();
+            return 0;
+          }
+        } else {
+          return 0;
+        }
+      }
+      if (s.wifiOnly && !st.isWifi) {
+        this.lastStatus = 'Waiting for Wi-Fi (Wi-Fi Only is enabled).';
+        this.e._emit();
+        return 0;
+      }
+    } catch (e) {
+      if (manual) this.lastStatus = e.message;
+      this.e._emit();
+      return 0;
+    }
+
+    this.running = true;
+    this.cancelled = false;
+    this.progress = { done: 0, total: 0, currentName: 'Scanning gallery...', uploaded: 0, failed: 0, skipped: 0 };
+    this.lastStatus = 'Scanning selected folders...';
+    this.e._emit();
+
+    let uploaded = 0;
+    let failed = 0;
+    try {
+      const res = await MediaBackup.listMedia({
+        albumIds: s.albumIds,
+        includeVideos: s.includeVideos,
+        limit: 1000,
+      });
+      const all = res.items || [];
+      const queue = all.filter((it) => !this.ledger[ledgerKey(it)]);
+      const skipped = all.length - queue.length;
+
+      if (!queue.length) {
+        this.lastStatus = `All ${all.length} photo(s) are already backed up.`;
+        await this.updateSettings({ lastRun: Date.now() });
+        return 0;
+      }
+
+      this.progress = { done: 0, total: queue.length, currentName: '', uploaded: 0, failed: 0, skipped };
+      this.e.log(`Photos backup: ${queue.length} new item(s) to upload.`);
+      this.e._emit();
+
+      const baseDir = norm(s.destFolder || '/Mobile Photos');
+      this.e.index.mkdirp(baseDir, true);
+
+      for (let i = 0; i < queue.length; i++) {
+        if (this.cancelled) break;
+        // Re-check Wi-Fi mid-run if enabled
+        if (s.wifiOnly && i > 0 && i % 3 === 0) {
+          const net = await MediaBackup.getNetworkInfo().catch(() => ({ isWifi: true }));
+          if (!net.isWifi) {
+            this.lastStatus = 'Paused: switched off Wi-Fi.';
+            this.e.log(this.lastStatus);
+            break;
+          }
+        }
+        const item = queue[i];
+        this.progress.currentName = item.name;
+        this.progress.done = i;
+        this.e._emit();
+
+        const albumName = nomeSeguro(item.album, 'Album');
+        const month = monthFolder(item.dateModified);
+        const targetDir = norm(`${baseDir}/${albumName}/${month}`);
+        this.e.index.mkdirp(targetDir, true);
+        const safeFile = nomeSeguro(item.name, item.isVideo ? 'video.mp4' : 'photo.jpg');
+        const remotePath = norm(`${targetDir}/${safeFile}`);
+
+        try {
+          // If the exact path already exists with the same size, mark backed up without re-uploading
+          const existing = this.e.index.get(remotePath);
+          if (existing && existing.type === 'file' && Number(existing.size) === Number(item.size)) {
+            this.ledger[ledgerKey(item)] = { path: remotePath, at: Date.now() };
+            await this.e.storage.saveBackupLedger(this.ledger);
+            this.progress.skipped++;
+            continue;
+          }
+
+          await this.e.uploadFromNativeUri({
+            uri: item.uri,
+            name: safeFile,
+            size: item.size,
+            lastModified: item.dateModified,
+            destDir: targetDir,
+            readChunk: async (offset, length) => {
+              const r = await MediaBackup.readChunk({ uri: item.uri, offset, length });
+              return r.data ? base64ToBytes(r.data) : new Uint8Array(0);
+            },
+            isCancelled: () => this.cancelled,
+          });
+          this.ledger[ledgerKey(item)] = { path: remotePath, at: Date.now() };
+          await this.e.storage.saveBackupLedger(this.ledger);
+          uploaded++;
+          this.progress.uploaded = uploaded;
+          // Gentle pause to reduce Telegram FLOOD_WAIT risk during large batches
+          if (i < queue.length - 1 && !this.cancelled) {
+            await new Promise((r) => setTimeout(r, 350));
+          }
+        } catch (err) {
+          if (err.cancelled || this.cancelled) break;
+          failed++;
+          this.progress.failed = failed;
+          this.e.log(`Photos backup error (${item.name}): ${err.message}`);
+          if (/FLOOD/i.test(err.message || '')) {
+            this.lastStatus = 'Paused briefly due to Telegram rate limit.';
+            break;
+          }
+        }
+      }
+
+      this.progress.done = queue.length;
+      if (this.cancelled) {
+        this.lastStatus = `Backup stopped (${uploaded} uploaded).`;
+      } else if (failed) {
+        this.lastStatus = `Done: ${uploaded} uploaded, ${failed} failed.`;
+      } else {
+        this.lastStatus = `Up to date! Uploaded ${uploaded} new item(s).`;
+      }
+      await this.updateSettings({ lastRun: Date.now() });
+      return uploaded;
+    } catch (e) {
+      this.lastStatus = `Backup error: ${e.message}`;
+      this.e.log(this.lastStatus);
+      return uploaded;
+    } finally {
+      this.running = false;
+      this.cancelled = false;
+      this.progress = null;
+      this.e._emit();
+    }
+  }
+}

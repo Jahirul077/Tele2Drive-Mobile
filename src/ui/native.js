@@ -78,3 +78,34 @@ export async function shareBlob(blob, fileName) {
   }
   await saveBlobToDevice(blob, fileName);
 }
+
+/**
+ * Returns a reliable playable URL for video/audio inside Android WebView.
+ * Uses a temporary cache file + Capacitor.convertFileSrc so hardware video decoding
+ * and seeking work cleanly (much more reliable than blob: URLs for MP4/MOV/MKV).
+ */
+export async function cacheBlobForPlayback(blob, fileName) {
+  if (Capacitor.isNativePlatform() && blob.size <= 150 * 1024 * 1024) {
+    try {
+      const data = await blobToBase64(blob);
+      const safe = 'preview_' + Date.now() + '_' + fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const res = await Filesystem.writeFile({
+        path: safe,
+        data,
+        directory: Directory.Cache,
+        recursive: true,
+      });
+      return {
+        url: Capacitor.convertFileSrc(res.uri),
+        cleanup: () => {
+          Filesystem.deleteFile({ path: safe, directory: Directory.Cache }).catch(() => {});
+        },
+      };
+    } catch {}
+  }
+  const url = URL.createObjectURL(blob);
+  return {
+    url,
+    cleanup: () => URL.revokeObjectURL(url),
+  };
+}

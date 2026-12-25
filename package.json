@@ -1,6 +1,6 @@
 {
   "name": "tele2drive-mobile",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Tele2Drive Mobile - Android companion for Tele2Drive (Telegram unlimited cloud drive)",
   "type": "module",
   "private": true,

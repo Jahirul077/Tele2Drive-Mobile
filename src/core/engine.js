@@ -4,6 +4,7 @@ import { IndexStore, norm, baseOf } from './index-store.js';
 import { TelegramStorage, guessMime } from './telegram-client.js';
 import { StorageAdapter } from './storage.js';
 import { FoldersManager } from './folders.js';
+import { MediaBackupManager } from './media-backup.js';
 import { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal, nomeSeguro } from './sync.js';
 import { keyId, createVault, wrapKey, openVault, bytesToBase64, base64ToBytes } from './crypto-vault.js';
 
@@ -42,6 +43,7 @@ export class MobileEngine {
     this._qrCancel = null;
     this._wakeReconnect = null;
     this.folders = new FoldersManager(this);
+    this.mediaBackup = new MediaBackupManager(this);
 
     this.index.onChange = () => {
       this._scheduleBackup();
@@ -116,12 +118,14 @@ export class MobileEngine {
         selectedChats: chats.filter((c) => c.on).length,
         folders: this.folders.list(),
       },
+      mediaBackup: this.mediaBackup.info(),
       log: this.logLines.slice(-100),
     };
   }
 
   async init() {
     this.config = await this.storage.loadConfig();
+    await this.mediaBackup.init();
     if (!this._api()) {
       this.status = 'no-key';
       this._emit();
@@ -325,6 +329,12 @@ export class MobileEngine {
     this.status = 'connected';
     this._startTimers();
     this._emit();
+    // Lightweight auto-backup on app open (Option 2 — no background service)
+    if (this.mediaBackup.settings.enabled) {
+      setTimeout(() => {
+        this.mediaBackup.runBackup({ manual: false }).catch(() => {});
+      }, 2500);
+    }
   }
 
   async _loadIndex(fresh) {
@@ -657,7 +667,61 @@ export class MobileEngine {
     }
   }
 
-  async downloadFile(node) {
+  async uploadFromNativeUri({ name, size, lastModified, destDir, readChunk, isCancelled }) {
+    if (!this.tg || !this.tg.peer) throw new Error('Not connected to Telegram.');
+    const safeName = nomeSeguro(name, 'photo.jpg');
+    const remotePath = norm((destDir === '/' ? '' : destDir) + '/' + safeName);
+    const id = 'bk_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    const item = {
+      id,
+      type: 'up',
+      name: safeName,
+      done: 0,
+      total: size || 0,
+      status: 'active',
+      cancelFn: () => this.mediaBackup.cancel(),
+    };
+    this.transfers.unshift(item);
+    if (this.transfers.length > 30) this.transfers.pop();
+    this._emit();
+
+    try {
+      const ref = await this.folders.channelFor(remotePath);
+      const encryptKey = this.config.cifrar && this.tg.chave ? this.tg.chave : null;
+      const res = await this.tg.uploadChunkedSource({
+        totalSize: size,
+        fileName: safeName,
+        remotePath,
+        ref,
+        encryptKey,
+        readChunk,
+        isCancelled,
+        onProgress: (done, total) => {
+          item.done = done;
+          item.total = total;
+          this._emit();
+        },
+      });
+      const oldParts = this.index.putFile(remotePath, {
+        size: res.size,
+        parts: res.parts,
+        mtime: lastModified || Date.now(),
+      });
+      if (oldParts.length) await this.deleteOrphans(oldParts).catch(() => {});
+      item.done = item.total;
+      item.status = 'done';
+      this.log(`Backed up ${remotePath}${encryptKey ? ' (encrypted)' : ''}.`);
+      this._emit();
+      return remotePath;
+    } catch (e) {
+      item.status = e.cancelled ? 'cancelled' : 'error';
+      item.error = e.message;
+      this._emit();
+      throw e;
+    }
+  }
+
+  async downloadFile(node, { onProgress, isCancelled } = {}) {
     if (!this.tg) throw new Error('Not connected to Telegram.');
     const name = baseOf(node.path);
     const id = 'dn_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
@@ -679,10 +743,11 @@ export class MobileEngine {
       const mime = guessMime(node.path);
       const blob = await this.tg.downloadNode(node, {
         mime,
-        isCancelled: () => cancelled,
+        isCancelled: () => cancelled || (isCancelled ? isCancelled() : false),
         onProgress: (done, total) => {
           item.done = done;
           item.total = total;
+          if (onProgress) onProgress(done, total);
           this._emit();
         },
       });

@@ -561,3 +561,170 @@ input:focus, select:focus {
 .amber { color: var(--amber); }
 .red { color: var(--red); }
 a { color: var(--blue-light); text-decoration: none; }
+
+/* Toggle Switch rows (Photos Auto-Backup) */
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+}
+.switch-row b { display: block; font-size: 14px; font-weight: 500; }
+.switch-row small { display: block; font-size: 12px; color: var(--muted); }
+.switch-row input[type="checkbox"] {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--blue);
+  flex: none;
+}
+
+/* Full-screen Gallery Lightbox */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  background: #000;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  touch-action: none;
+}
+.lb-topbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: calc(10px + var(--safe-top)) 10px 14px;
+  background: linear-gradient(180deg, #000000d8, transparent);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.lightbox.ui-hidden .lb-topbar { opacity: 0; pointer-events: none; transform: translateY(-10px); }
+.lightbox.ui-hidden .lb-arrow,
+.lightbox.ui-hidden .lb-bottom-hint { opacity: 0; pointer-events: none; }
+.lb-title-wrap { flex: 1; min-width: 0; }
+.lb-title-wrap b { display: block; font-size: 14.5px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lb-title-wrap small { display: block; font-size: 11.5px; color: #ffffffb0; }
+.lb-topbar .icon-btn { color: #fff; }
+.lb-topbar .icon-btn:disabled { opacity: 0.35; }
+
+.lb-stage {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+}
+.lb-img-wrap {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  touch-action: none;
+}
+.lb-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+  will-change: transform;
+  transform-origin: center center;
+}
+.lb-video {
+  width: 100%;
+  max-height: 100%;
+  background: #000;
+}
+.lb-audio-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 24px;
+  width: min(360px, 90vw);
+  text-align: center;
+}
+.lb-audio-ic {
+  width: 74px;
+  height: 74px;
+  border-radius: 20px;
+  background: #2aabee22;
+  color: var(--blue-light);
+  display: grid;
+  place-items: center;
+}
+.lb-audio-ic svg { width: 34px; height: 34px; }
+.lb-audio-wrap audio { width: 100%; }
+.lb-text {
+  width: calc(100% - 28px);
+  max-height: calc(100% - 140px);
+  overflow: auto;
+  background: #111922;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  font: 12.5px/1.5 ui-monospace, Consolas, monospace;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+  touch-action: pan-y;
+}
+.lb-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 24px;
+  width: min(280px, 85vw);
+  text-align: center;
+}
+.lb-spinner {
+  width: 34px;
+  height: 34px;
+  border: 3px solid #ffffff26;
+  border-top-color: var(--blue);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+.lb-pct { font-size: 16px; font-weight: 600; color: #fff; }
+.lb-bar { width: 100%; height: 6px; background: #ffffff22; }
+.lb-bytes { color: #ffffff99; font-size: 12px; }
+
+.lb-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 0;
+  background: #00000066;
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  z-index: 10;
+  transition: opacity 0.2s;
+}
+.lb-prev { left: 10px; }
+.lb-next { right: 10px; }
+.lb-bottom-hint {
+  position: absolute;
+  bottom: calc(18px + var(--safe-bottom));
+  left: 0;
+  right: 0;
+  text-align: center;
+  color: #ffffff88;
+  font-size: 11.5px;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
