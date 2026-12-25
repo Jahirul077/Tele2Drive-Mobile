@@ -12,6 +12,7 @@ let state = {};
 let activeTab = 'files'; // files | transfers | sync | settings
 let currentPath = '/';
 let searchQuery = '';
+let viewMode = localStorage.getItem('skygram_view_mode') === 'grid' ? 'grid' : 'list';
 let loginMode = 'phone'; // phone | qr
 let modal = null; // { kind: ... }
 let toastTimer = null;
@@ -21,6 +22,7 @@ let isScrolling = false;
 let scrollEndTimer = null;
 let pendingRender = false;
 let lastScrollTop = 0;
+let thumbObserver = null;
 
 const engine = new MobileEngine((next) => {
   state = next;
@@ -117,7 +119,7 @@ function renderApiSetup(isChange = false) {
         <div class="brand">
           <img src="./icon.png" alt="Tele2Drive" />
           <div class="brand-text">
-            <b>Tele2Drive</b>
+            <b>Skygram</b>
             <small>${isChange ? 'Update Telegram API Key' : 'First-time Setup'}</small>
           </div>
         </div>
@@ -229,17 +231,17 @@ function renderLogin() {
         <div class="brand">
           <img src="./icon.png" alt="Tele2Drive" />
           <div class="brand-text">
-            <b>Tele2Drive</b>
-            <small>Mobile Companion</small>
+            <b>Skygram</b>
+            <small>Unlimited Cloud Drive</small>
           </div>
         </div>
       </div>
       <div class="content">
         <div class="auth-wrap">
           <div class="auth-hero">
-            <img src="./icon.png" alt="Tele2Drive" />
-            <h1>Tele2Drive Mobile</h1>
-            <p>Access the same Telegram drive channels as Tele2Drive on Windows.</p>
+            <img src="./icon.png" alt="Skygram" />
+            <h1>Skygram</h1>
+            <p>Your unlimited private cloud drive powered by Telegram — synced seamlessly with Tele2Drive desktop.</p>
           </div>
           ${inner}
           <div class="notice">
@@ -263,6 +265,14 @@ function renderBreadcrumbs() {
   return `<div class="breadcrumbs">${html}</div>`;
 }
 
+function isPreviewableThumb(name) {
+  return /\.(jpe?g|png|gif|webp|bmp|mp4|mkv|mov|webm|m4v|3gp)$/i.test(String(name || ''));
+}
+
+function isVideoFile(name) {
+  return /\.(mp4|mkv|mov|webm|m4v|3gp)$/i.test(String(name || ''));
+}
+
 function renderFilesTab() {
   const stats = state.stats || { files: 0, dirs: 0, bytes: 0 };
   const items = searchQuery.trim()
@@ -279,8 +289,43 @@ function renderFilesTab() {
        </div>`
     : '';
 
-  const listHtml = items.length
-    ? `<div class="file-list">
+  let listHtml = '';
+  if (!items.length) {
+    listHtml = `<div class="empty">
+         <b>${searchQuery ? 'No matching files' : 'This folder is empty'}</b>
+         ${searchQuery ? 'Try another search term.' : 'Tap + to upload files or create a folder, or sync from the Sync tab.'}
+       </div>`;
+  } else if (viewMode === 'grid') {
+    listHtml = `<div class="file-grid">
+      ${items
+        .map((n) => {
+          const name = baseOf(n.path);
+          if (n.type === 'dir') {
+            return `
+              <div class="grid-tile is-folder" data-open-dir="${esc(n.path)}">
+                <div class="grid-fallback">${icons.folder}</div>
+                <div class="grid-label">${esc(name)}</div>
+                <button class="grid-menu" data-node-menu="${esc(n.path)}" aria-label="Actions">${icons.more}</button>
+              </div>
+            `;
+          }
+          const ic = iconForFile(name);
+          const wantsThumb = isPreviewableThumb(name);
+          const cachedUrl = wantsThumb ? engine.peekThumbUrl(n) : null;
+          const isEnc = (n.parts || []).some((pt) => pt && pt.cx);
+          return `
+            <div class="grid-tile" data-open-file="${esc(n.path)}" ${wantsThumb && !cachedUrl ? `data-thumb-path="${esc(n.path)}" data-thumb-mode="grid"` : ''}>
+              ${cachedUrl ? `<img src="${cachedUrl}" alt="${esc(name)}" />` : `<div class="grid-fallback">${ic.svg}</div>`}
+              ${isVideoFile(name) ? `<span class="grid-badge">VIDEO</span>` : isEnc ? `<span class="grid-badge">LOCK</span>` : ''}
+              <div class="grid-label">${esc(name)}</div>
+              <button class="grid-menu" data-node-menu="${esc(n.path)}" aria-label="Actions">${icons.more}</button>
+            </div>
+          `;
+        })
+        .join('')}
+    </div>`;
+  } else {
+    listHtml = `<div class="file-list">
         ${items
           .map((n) => {
             const name = baseOf(n.path);
@@ -299,10 +344,14 @@ function renderFilesTab() {
             }
             const ic = iconForFile(name);
             const isEnc = (n.parts || []).some((pt) => pt && pt.cx);
+            const wantsThumb = isPreviewableThumb(name);
+            const cachedUrl = wantsThumb ? engine.peekThumbUrl(n) : null;
             const sub = `${fmtBytes(n.size)}${n.parts?.length > 1 ? ` · ${n.parts.length} parts` : ''}`;
             return `
               <div class="file-item" data-open-file="${esc(n.path)}">
-                <div class="file-ic ${ic.cls}">${ic.svg}</div>
+                <div class="file-ic ${ic.cls}${wantsThumb ? ' has-thumb' : ''}" ${wantsThumb && !cachedUrl ? `data-thumb-path="${esc(n.path)}" data-thumb-mode="list"` : ''}>
+                  ${cachedUrl ? `<img class="file-thumb-img" src="${cachedUrl}" alt="${esc(name)}" />` : ic.svg}
+                </div>
                 <div class="file-meta">
                   <div class="file-name">${esc(name)}</div>
                   <div class="file-sub">
@@ -315,23 +364,23 @@ function renderFilesTab() {
             `;
           })
           .join('')}
-      </div>`
-    : `<div class="empty">
-         <b>${searchQuery ? 'No matching files' : 'This folder is empty'}</b>
-         ${searchQuery ? 'Try another search term.' : 'Tap + to upload files or create a folder, or sync from the Sync tab.'}
-       </div>`;
+      </div>`;
+  }
 
   return `
     ${encWarning}
     <div class="stats-grid">
       <div class="stat-card"><b>${stats.files}</b><span>Files</span></div>
       <div class="stat-card"><b>${stats.dirs}</b><span>Folders</span></div>
-      <div class="stat-card"><b>${fmtBytes(stats.bytes)}</b><span>Stored</span></div>
+      <div class="stat-card"><b>${fmtBytes(stats.bytes)}</b><span>Used · ∞</span></div>
     </div>
-    <div class="search-bar">
-      ${icons.search}
-      <input id="inpSearch" type="search" placeholder="Search all files & folders..." value="${esc(searchQuery)}" />
-      ${searchQuery ? `<button class="search-clear" id="btnClearSearch">${icons.x}</button>` : ''}
+    <div class="search-row">
+      <div class="search-bar">
+        ${icons.search}
+        <input id="inpSearch" type="search" placeholder="Search all files & folders..." value="${esc(searchQuery)}" />
+        ${searchQuery ? `<button class="search-clear" id="btnClearSearch">${icons.x}</button>` : ''}
+      </div>
+      <button class="view-toggle" id="btnToggleView" aria-label="Toggle Grid/List">${viewMode === 'grid' ? icons.list : icons.grid}</button>
     </div>
     ${searchQuery ? `<div class="muted" style="font-size:12px;margin-bottom:8px">${items.length} result(s) for "${esc(searchQuery)}"</div>` : renderBreadcrumbs()}
     ${listHtml}
@@ -562,7 +611,7 @@ function renderSettingsTab() {
     <div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.2.2')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.3.0')}</small>
       </div>
       <p>
         ${
@@ -622,10 +671,36 @@ function renderSettingsTab() {
 
     <div class="card">
       <div class="row">
-        <h2 class="grow">Storage & Cache</h2>
-        <small class="muted">${fmtBytes(state.cache?.bytes || 0)}</small>
+        <h2 class="grow">Cloud & Device Storage</h2>
+        <small class="muted">∞ Unlimited</small>
       </div>
-      <p>Viewed photos and files are cached locally (${state.cache?.count || 0} item(s), up to 300 MB) so they open instantly without re-downloading.</p>
+      <div class="storage-hero">
+        <b>${fmtBytes(state.stats?.bytes || 0)}</b>
+        <span>${state.stats?.files || 0} files · ${state.stats?.dirs || 0} folders</span>
+      </div>
+      <div class="storage-cats">
+        ${Object.entries(state.stats?.categories || {})
+          .filter(([, v]) => v.bytes > 0 || v.count > 0)
+          .sort((a, b) => b[1].bytes - a[1].bytes)
+          .map(([cat, v]) => {
+            const total = Math.max(1, state.stats?.bytes || 1);
+            const pct = Math.max(2, Math.round((v.bytes / total) * 100));
+            return `
+              <div class="scat-row">
+                <span class="scat-name">${cat}</span>
+                <div class="scat-bar"><i class="scat-${cat}" style="width:${pct}%"></i></div>
+                <span class="scat-val">${fmtBytes(v.bytes)} (${v.count})</span>
+              </div>
+            `;
+          })
+          .join('') || '<small class="muted">No files uploaded yet.</small>'}
+      </div>
+      <hr style="border:0;border-top:1px solid var(--border);margin:4px 0" />
+      <div class="row">
+        <span class="muted" style="font-size:12.5px;flex:1">Local preview cache (${state.cache?.count || 0} items)</span>
+        <small class="muted">${fmtBytes(state.cache?.bytes || 0)} / 300 MB</small>
+      </div>
+      <div class="bar"><i style="width:${Math.min(100, Math.round(((state.cache?.bytes || 0) / (300 * 1024 * 1024)) * 100))}%"></i></div>
       <button class="btn secondary full" id="btnClearCache">Clear Preview Cache</button>
     </div>
 
@@ -635,8 +710,8 @@ function renderSettingsTab() {
     </div>
 
     <div class="card">
-      <h2>About Tele2Drive Mobile</h2>
-      <p>Version 0.2.2 · Compatible with Tele2Drive desktop (<code>#teledisco-v1</code>).<br/>Based on Tele2Drive by dimzfrantic & Xerife TeleDisco by Xerife Tech. Not affiliated with Telegram.</p>
+      <h2>About Skygram</h2>
+      <p>Version 0.3.0 · Unlimited personal cloud powered by Telegram.<br/>Compatible with Tele2Drive desktop (<code>#teledisco-v1</code>). Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }
@@ -749,7 +824,7 @@ function renderModal() {
 
 function renderMain() {
   const activeTx = (state.transfers || []).some((t) => t.status === 'active');
-  const title = activeTab === 'files' ? 'Tele2Drive' : activeTab === 'transfers' ? 'Transfers' : activeTab === 'sync' ? 'Sync' : 'Settings';
+  const title = activeTab === 'files' ? 'Skygram' : activeTab === 'transfers' ? 'Transfers' : activeTab === 'sync' ? 'Sync' : 'Settings';
   const subtitle = state.user?.name ? `${state.user.name} · ${state.channel?.title || 'Tele2Drive'}` : 'Connected';
 
   const tabHtml =
@@ -809,7 +884,7 @@ function render() {
   const prevCaret = (prevSearchFocused || prevBackupDestFocused) ? document.activeElement.selectionStart : null;
 
   if (state.status === 'booting') {
-    root.innerHTML = `<div class="shell"><div class="content" style="display:grid;place-items:center"><div style="text-align:center"><img src="./icon.png" width="64" height="64"/><p class="muted">Starting Tele2Drive...</p></div></div></div>`;
+    root.innerHTML = `<div class="shell"><div class="content" style="display:grid;place-items:center"><div style="text-align:center"><img src="./icon.png" width="64" height="64"/><p class="muted">Starting Skygram...</p></div></div></div>`;
     return;
   }
   if (state.status === 'no-key' || modal?.kind === 'apikey') {
@@ -842,6 +917,9 @@ function render() {
     }, { passive: true });
   }
 
+  // Lazy-load image & video thumbnails right in the List / Grid view
+  setupThumbLoader(nextContent);
+
   if (prevSearchFocused) {
     const inp = document.getElementById('inpSearch');
     if (inp) {
@@ -856,6 +934,56 @@ function render() {
       if (prevCaret !== null) inp.setSelectionRange(prevCaret, prevCaret);
     }
   }
+}
+
+function applyThumbToEl(el, url) {
+  if (!el || !url || !document.body.contains(el)) return;
+  const mode = el.dataset.thumbMode;
+  el.removeAttribute('data-thumb-path');
+  if (mode === 'grid') {
+    const fallback = el.querySelector('.grid-fallback');
+    if (fallback) fallback.remove();
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = '';
+    el.prepend(img);
+  } else {
+    el.innerHTML = `<img class="file-thumb-img" src="${url}" alt="" />`;
+  }
+}
+
+function setupThumbLoader(scrollRoot) {
+  if (thumbObserver) {
+    thumbObserver.disconnect();
+    thumbObserver = null;
+  }
+  const nodes = root.querySelectorAll('[data-thumb-path]');
+  if (!nodes.length) return;
+
+  const loadEl = (el) => {
+    const path = el.dataset.thumbPath;
+    if (!path) return;
+    const node = engine.index.get(path);
+    if (!node) return;
+    engine.loadThumbUrl(node).then((url) => {
+      if (url) applyThumbToEl(el, url);
+    }).catch(() => {});
+  };
+
+  if (typeof IntersectionObserver === 'undefined') {
+    nodes.forEach(loadEl);
+    return;
+  }
+
+  thumbObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      thumbObserver.unobserve(entry.target);
+      loadEl(entry.target);
+    }
+  }, { root: scrollRoot || null, rootMargin: '160px 0px' });
+
+  nodes.forEach((el) => thumbObserver.observe(el));
 }
 
 function currentFileItems() {
@@ -1037,6 +1165,13 @@ function bindEvents() {
   }
   on('btnClearSearch', 'click', () => {
     searchQuery = '';
+    lastScrollTop = 0;
+    render();
+  });
+  on('btnToggleView', 'click', () => {
+    viewMode = viewMode === 'grid' ? 'list' : 'grid';
+    try { localStorage.setItem('skygram_view_mode', viewMode); } catch {}
+    lastScrollTop = 0;
     render();
   });
   on('btnGoUnlock', 'click', () => {

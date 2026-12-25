@@ -43,8 +43,8 @@ export class TelegramStorage {
       connectionRetries: 8,
       autoReconnect: true,
       useWSS: true,
-      deviceModel: 'Tele2Drive Mobile',
-      appVersion: '0.1.0',
+      deviceModel: 'Skygram Mobile',
+      appVersion: '0.3.0',
       systemVersion: 'Android',
     });
     this.client.setLogLevel('error');
@@ -536,6 +536,59 @@ export class TelegramStorage {
         thumbSize: thumb,
       }),
     };
+  }
+
+  /** Fetches a small Telegram server-side thumbnail (5-30 KB) for quick list/grid previews. */
+  async getThumbnailBlob(part) {
+    if (!part || part.cx) return null;
+    try {
+      const msg = await this._message(part, false);
+      const media = msg?.media;
+      if (!media) return null;
+      let thumbLoc = null;
+      let dcId = null;
+      if (media.document && media.document.thumbs?.length) {
+        const doc = media.document;
+        const t = doc.thumbs.find((x) => x.type === 'm' || x.type === 's')
+          || doc.thumbs.find((x) => x.type && !(x instanceof Api.PhotoStrippedSize));
+        if (!t || !t.type) return null;
+        dcId = doc.dcId;
+        thumbLoc = new Api.InputDocumentFileLocation({
+          id: doc.id,
+          accessHash: doc.accessHash,
+          fileReference: doc.fileReference,
+          thumbSize: t.type,
+        });
+      } else if (media.photo && media.photo.sizes?.length) {
+        const ph = media.photo;
+        const t = ph.sizes.find((x) => x.type === 'm' || x.type === 's')
+          || ph.sizes.find((x) => x.type && !(x instanceof Api.PhotoStrippedSize));
+        if (!t || !t.type) return null;
+        dcId = ph.dcId;
+        thumbLoc = new Api.InputPhotoFileLocation({
+          id: ph.id,
+          accessHash: ph.accessHash,
+          fileReference: ph.fileReference,
+          thumbSize: t.type,
+        });
+      }
+      if (!thumbLoc) return null;
+      const sender = await this.client.getSender(dcId);
+      const r = await this.client.invokeWithSender(
+        new Api.upload.GetFile({
+          location: thumbLoc,
+          offset: bigInt(0),
+          limit: 128 * 1024,
+          precise: false,
+          cdnSupported: false,
+        }),
+        sender
+      );
+      if (!r?.bytes || !r.bytes.length) return null;
+      return new Blob([new Uint8Array(r.bytes)], { type: 'image/jpeg' });
+    } catch {
+      return null;
+    }
   }
 
   async _getChunk(part, offset, state) {

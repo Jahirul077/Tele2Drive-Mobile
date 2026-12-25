@@ -284,4 +284,34 @@ export class IndexStore {
     }
     return { files, dirs: Math.max(0, dirs - 1), bytes };
   }
+
+  detailedStats() {
+    const categories = {
+      Photos: { count: 0, bytes: 0 },
+      Videos: { count: 0, bytes: 0 },
+      Music: { count: 0, bytes: 0 },
+      Documents: { count: 0, bytes: 0 },
+      Programs: { count: 0, bytes: 0 },
+      Archives: { count: 0, bytes: 0 },
+      Other: { count: 0, bytes: 0 },
+    };
+    let files = 0, dirs = 0, bytes = 0;
+    for (const n of this.nodes.values()) {
+      if (n.type === 'dir') { dirs++; continue; }
+      files++;
+      const sz = Number(n.size) || 0;
+      bytes += sz;
+      const ext = extOf(n.path).slice(1).toLowerCase();
+      let cat = 'Other';
+      if (/^(jpe?g|png|gif|webp|bmp|heic|heif|tiff?|svg|ico|raw|cr2|nef|dng|psd)$/.test(ext)) cat = 'Photos';
+      else if (/^(mp4|mkv|avi|mov|wmv|flv|webm|m4v|3gp|ts|mts|m2ts|mpe?g|vob)$/.test(ext)) cat = 'Videos';
+      else if (/^(mp3|wav|flac|aac|ogg|oga|opus|m4a|wma|aiff?|mid|midi)$/.test(ext)) cat = 'Music';
+      else if (/^(pdf|docx?|xlsx?|xlsm|pptx?|txt|rtf|odt|ods|odp|csv|epub|mobi|azw3?|md|json|xml|html?|srt|ass)$/.test(ext)) cat = 'Documents';
+      else if (/^(exe|msi|msix|appx|apk|apks|xapk|apkm|aab|dmg|pkg|deb|rpm|appimage|bat|cmd|ps1|jar|sh|reg)$/.test(ext)) cat = 'Programs';
+      else if (/^(zip|rar|7z|tar|gz|tgz|bz2|xz|zst|iso|img|cab)$/.test(ext)) cat = 'Archives';
+      categories[cat].count++;
+      categories[cat].bytes += sz;
+    }
+    return { files, dirs: Math.max(0, dirs - 1), bytes, categories };
+  }
 }

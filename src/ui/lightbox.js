@@ -65,6 +65,7 @@ export class GalleryLightbox {
         </div>
         <button class="icon-btn" data-lb="share" aria-label="Share">${icons.share}</button>
         <button class="icon-btn" data-lb="save" aria-label="Save">${icons.download}</button>
+        <button class="icon-btn lb-del" data-lb="delete" aria-label="Delete">${icons.trash}</button>
       </div>
       <div class="lb-stage"></div>
       <button class="lb-arrow lb-prev" data-lb="prev" aria-label="Previous">${icons.back}</button>
@@ -79,6 +80,7 @@ export class GalleryLightbox {
     el.querySelector('[data-lb="next"]').addEventListener('click', () => this.go(1));
     el.querySelector('[data-lb="save"]').addEventListener('click', () => this.saveCurrent());
     el.querySelector('[data-lb="share"]').addEventListener('click', () => this.shareCurrent());
+    el.querySelector('[data-lb="delete"]').addEventListener('click', () => this.deleteCurrent());
 
     this._loadCurrent();
   }
@@ -406,6 +408,26 @@ export class GalleryLightbox {
     if (!this.currentBlob) return;
     try {
       await shareBlob(this.currentBlob, this.currentName);
+    } catch (e) {
+      this.onToast(e.message, true);
+    }
+  }
+
+  async deleteCurrent() {
+    const node = this.items[this.index];
+    if (!node) return;
+    const name = baseOf(node.path);
+    if (!confirm(`Delete "${name}"?`)) return;
+    try {
+      await this.engine.deleteNode(node.path);
+      this.onToast(`Deleted ${name}`);
+      this.items.splice(this.index, 1);
+      if (!this.items.length) {
+        this.close();
+        return;
+      }
+      if (this.index >= this.items.length) this.index = this.items.length - 1;
+      this._loadCurrent();
     } catch (e) {
       this.onToast(e.message, true);
     }

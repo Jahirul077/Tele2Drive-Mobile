@@ -1,7 +1,7 @@
 {
   "name": "tele2drive-mobile",
-  "version": "0.2.2",
-  "description": "Tele2Drive Mobile - Android companion for Tele2Drive (Telegram unlimited cloud drive)",
+  "version": "0.3.0",
+  "description": "Skygram - Unlimited Telegram Cloud Drive for Android (Tele2Drive compatible)",
   "type": "module",
   "private": true,
   "scripts": {

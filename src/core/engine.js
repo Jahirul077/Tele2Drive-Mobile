@@ -48,6 +48,9 @@ export class MobileEngine {
     this.mediaBackup = new MediaBackupManager(this);
     this.mediaCache = new MediaCache();
     this.updater = new UpdaterManager(this);
+    this.thumbUrls = new Map(); // cacheKey -> objectURL
+    this._thumbQueue = [];
+    this._thumbInFlight = 0;
 
     this.index.onChange = () => {
       this._scheduleBackup();
@@ -91,7 +94,7 @@ export class MobileEngine {
   }
 
   state() {
-    const stats = this.index.stats();
+    const stats = this.index.detailedStats();
     const sy = this.index.meta.sync || {};
     const chats = Object.values(sy.chats || {});
     return {
@@ -816,8 +819,113 @@ export class MobileEngine {
 
   async clearCache() {
     await this.mediaCache.clear();
+    for (const u of this.thumbUrls.values()) {
+      try { URL.revokeObjectURL(u); } catch {}
+    }
+    this.thumbUrls.clear();
     this.log('Local preview cache cleared.');
     this._emit();
+  }
+
+  /** Instant cached thumbnail lookup (never blocks UI). */
+  peekThumbUrl(node) {
+    const k = this._cacheKeyForParts(node?.parts);
+    return k ? this.thumbUrls.get(k) || null : null;
+  }
+
+  /**
+   * Loads a small thumbnail preview URL for an image/video row or gallery grid tile.
+   * Priority: in-memory URL -> local phone URI -> persistent cache -> Telegram server thumb -> small image fallback.
+   */
+  loadThumbUrl(node) {
+    const key = this._cacheKeyForParts(node?.parts);
+    if (!key) return Promise.resolve(null);
+    if (this.thumbUrls.has(key)) return Promise.resolve(this.thumbUrls.get(key));
+
+    return new Promise((resolve) => {
+      this._thumbQueue.push({ node, key, resolve });
+      this._pumpThumbQueue();
+    });
+  }
+
+  _pumpThumbQueue() {
+    while (this._thumbInFlight < 2 && this._thumbQueue.length) {
+      const task = this._thumbQueue.shift();
+      if (this.thumbUrls.has(task.key)) {
+        task.resolve(this.thumbUrls.get(task.key));
+        continue;
+      }
+      this._thumbInFlight++;
+      this._resolveThumb(task.node, task.key)
+        .then((url) => task.resolve(url))
+        .catch(() => task.resolve(null))
+        .finally(() => {
+          this._thumbInFlight--;
+          this._pumpThumbQueue();
+        });
+    }
+  }
+
+  async _resolveThumb(node, cacheKey) {
+    const mime = guessMime(node.path);
+    const isImg = mime.startsWith('image/');
+    const isVid = mime.startsWith('video/');
+    if (!isImg && !isVid) return null;
+
+    // 1) Instant local phone URI (for backed-up images)
+    if (isImg) {
+      const local = await this.mediaBackup.readLocalIfBackedUp(node.path, mime);
+      if (local) {
+        const url = URL.createObjectURL(local);
+        this.thumbUrls.set(cacheKey, url);
+        return url;
+      }
+    }
+
+    // 2) Persistent disk cache for full image or pre-saved thumb
+    const thumbCacheKey = `th_${cacheKey}`;
+    const savedThumb = await this.mediaCache.get(thumbCacheKey, 'image/jpeg');
+    if (savedThumb) {
+      const url = URL.createObjectURL(savedThumb);
+      this.thumbUrls.set(cacheKey, url);
+      return url;
+    }
+    if (isImg) {
+      const fullCached = await this.mediaCache.get(cacheKey, mime);
+      if (fullCached) {
+        const url = URL.createObjectURL(fullCached);
+        this.thumbUrls.set(cacheKey, url);
+        return url;
+      }
+    }
+
+    if (!this.tg) return null;
+
+    // 3) Tiny Telegram server-side thumbnail (5-30 KB)
+    const firstPart = node.parts?.[0];
+    if (firstPart) {
+      const tgThumb = await this.tg.getThumbnailBlob(firstPart);
+      if (tgThumb) {
+        this.mediaCache.put(thumbCacheKey, tgThumb, 'image/jpeg').catch(() => {});
+        const url = URL.createObjectURL(tgThumb);
+        this.thumbUrls.set(cacheKey, url);
+        return url;
+      }
+    }
+
+    // 4) Fallback for small unencrypted images (<= 4 MB): download once & cache permanently
+    if (isImg && firstPart && !firstPart.cx && (node.size || 0) > 0 && (node.size || 0) <= 4 * 1024 * 1024) {
+      try {
+        const res = await this.downloadFile(node, { skipTransferLog: true });
+        if (res?.blob) {
+          const url = URL.createObjectURL(res.blob);
+          this.thumbUrls.set(cacheKey, url);
+          return url;
+        }
+      } catch {}
+    }
+
+    return null;
   }
 
   cancelTransfer(id) {

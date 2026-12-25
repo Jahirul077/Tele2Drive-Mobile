@@ -1,6 +1,6 @@
 {
   "appId": "com.dimzfrantic.tele2drive.mobile",
-  "appName": "Tele2Drive",
+  "appName": "Skygram",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"
