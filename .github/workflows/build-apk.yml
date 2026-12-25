@@ -38,7 +38,16 @@ jobs:
         run: npm test
 
       - name: Build web assets
-        run: npm run build
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          if [ -n "$TELEGRAM_API_ID" ] && [ -n "$TELEGRAM_API_HASH" ]; then
+            echo "Built-in Telegram API key: ENABLED (from GitHub Secrets)"
+          else
+            echo "Built-in Telegram API key: NOT SET (users will enter their own key)"
+          fi
+          npm run build
 
       - name: Setup Java 17
         uses: actions/setup-java@v4

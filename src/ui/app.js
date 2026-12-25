@@ -226,7 +226,7 @@ function renderLogin() {
         </div>
       `
       }
-      <button class="btn secondary small" id="btnChangeKey" style="align-self:center">Change API Key (${esc(state.apiId)})</button>
+      ${state.apiSource === 'builtin' ? '' : `<button class="btn secondary small" id="btnChangeKey" style="align-self:center">Change API Key (${esc(state.apiId || '')})</button>`}
     `;
   }
 
@@ -626,7 +626,7 @@ function renderSettingsTab() {
     <div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.3.1')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.3.2')}</small>
       </div>
       <p>
         ${
@@ -653,7 +653,7 @@ function renderSettingsTab() {
       <h2>Account</h2>
       <p><b>${esc(u.name || 'Telegram User')}</b>${u.username ? ` (@${esc(u.username)})` : ''}<br/>Phone: ${esc(u.phone || '-')}<br/>Storage Channel: <b>${esc(state.channel?.title || 'Tele2Drive')}</b></p>
       <div class="row wrap">
-        <button class="btn secondary grow" id="btnOpenKey">API Key (${esc(state.apiId || '')})</button>
+        <button class="btn secondary grow" id="btnOpenKey">${state.apiSource === 'builtin' ? 'Custom API Key' : `API Key (${esc(state.apiId || '')})`}</button>
         <button class="btn danger" id="btnLogout">${icons.logout} Sign Out</button>
       </div>
     </div>
@@ -726,7 +726,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>About Skygram</h2>
-      <p>Version 0.3.1 · Unlimited personal cloud powered by Telegram.<br/>Compatible with Tele2Drive desktop (<code>#teledisco-v1</code>). Not affiliated with Telegram.</p>
+      <p>Version 0.3.2 · Unlimited personal cloud powered by Telegram.<br/>Compatible with Tele2Drive desktop (<code>#teledisco-v1</code>). Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }

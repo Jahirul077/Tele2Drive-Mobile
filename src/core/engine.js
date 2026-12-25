@@ -10,6 +10,21 @@ import { UpdaterManager } from './updater.js';
 import { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal, nomeSeguro } from './sync.js';
 import { keyId, createVault, wrapKey, openVault, bytesToBase64, base64ToBytes } from './crypto-vault.js';
 
+function decodeBuiltinApi() {
+  try {
+    const raw = typeof __SKYGRAM_BUILTIN_KEY__ !== 'undefined' ? __SKYGRAM_BUILTIN_KEY__ : null;
+    if (!raw) return null;
+    const bin = atob(raw);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i) ^ ((0x5a + i * 7) & 0xff);
+    const obj = JSON.parse(new TextDecoder().decode(out));
+    if (obj && obj.id && obj.hash) return { apiId: String(obj.id), apiHash: String(obj.hash) };
+  } catch {}
+  return null;
+}
+
+const BUILTIN_API = decodeBuiltinApi();
+
 export function normalizePhone(p) {
   const s = String(p || '').trim();
   let d = s.replace(/[^0-9]/g, '');
@@ -80,7 +95,12 @@ export class MobileEngine {
     if (this.config.apiId && this.config.apiHash) {
       return { apiId: this.config.apiId, apiHash: this.config.apiHash };
     }
-    return null;
+    return BUILTIN_API;
+  }
+
+  _apiSource() {
+    if (this.config.apiId && this.config.apiHash) return 'user';
+    return BUILTIN_API ? 'builtin' : 'none';
   }
 
   _cryptoInfo() {
@@ -104,7 +124,8 @@ export class MobileEngine {
       offline: this.offline,
       user: this.user,
       hasApi: !!this._api(),
-      apiId: this.config.apiId ? String(this.config.apiId) : null,
+      apiSource: this._apiSource(),
+      apiId: this.config.apiId ? String(this.config.apiId) : (BUILTIN_API ? 'built-in' : null),
       phone: this.phone,
       qr: this.qr,
       channel: this.config.channel ? { title: this.config.channel.title } : null,
