@@ -149,6 +149,16 @@ export class MediaBackupManager {
     }
   }
 
+  scheduleAutoRun(delayMs = 1500) {
+    clearTimeout(this._autoTimer);
+    if (!this.settings.enabled || !this.settings.albumIds.length) return;
+    this._autoTimer = setTimeout(() => {
+      if (!this.running && this.e.tg && this.e.tg.peer) {
+        this.runBackup({ manual: false }).catch(() => {});
+      }
+    }, delayMs);
+  }
+
   async runBackup({ manual = false } = {}) {
     if (!isNativeMediaAvailable() || this.running || !this.e.tg || !this.e.tg.peer) return 0;
     const s = this.settings;
@@ -189,7 +199,7 @@ export class MediaBackupManager {
     this.running = true;
     this.cancelled = false;
     this.progress = { done: 0, total: 0, currentName: 'Scanning gallery...', uploaded: 0, failed: 0, skipped: 0 };
-    this.lastStatus = 'Scanning selected folders...';
+    this.lastStatus = `Scanning ${s.albumIds.length} album(s)...`;
     this.e._emit();
 
     let uploaded = 0;
@@ -198,14 +208,14 @@ export class MediaBackupManager {
       const res = await MediaBackup.listMedia({
         albumIds: s.albumIds,
         includeVideos: s.includeVideos,
-        limit: 1000,
+        perAlbumLimit: 1500,
       });
       const all = res.items || [];
       const queue = all.filter((it) => !this.ledger[ledgerKey(it)]);
       const skipped = all.length - queue.length;
 
       if (!queue.length) {
-        this.lastStatus = `All ${all.length} photo(s) are already backed up.`;
+        this.lastStatus = `Checked ${s.albumIds.length} album(s): all ${all.length} item(s) already backed up.`;
         await this.updateSettings({ lastRun: Date.now() });
         return 0;
       }

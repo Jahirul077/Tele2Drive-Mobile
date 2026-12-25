@@ -29,6 +29,7 @@ export class MobileEngine {
     this.tg = null;
     this.user = null;
     this.status = 'booting'; // booting | no-key | disconnected | reconnecting | waiting-qr | waiting-code | waiting-password | connected
+    this.connecting = false; // subtle background connect indicator while already showing Files
     this.qr = null;
     this.phone = '';
     this.offline = false;
@@ -99,6 +100,7 @@ export class MobileEngine {
     const chats = Object.values(sy.chats || {});
     return {
       status: this.status,
+      connecting: this.connecting,
       offline: this.offline,
       user: this.user,
       hasApi: !!this._api(),
@@ -203,41 +205,57 @@ export class MobileEngine {
       this._emit();
       return false;
     }
-    this.log('Signing in with saved session...');
-    this.status = 'reconnecting';
-    this._emit();
-    for (let t = 0; this.status === 'reconnecting'; t++) {
+    // Instant Offline-First Launch: show cached Files immediately (<100ms) instead of flashing
+    // the Login / "Connecting to Telegram..." screen for 4-5 seconds on every app open!
+    const hasLocal = await this.index.load();
+    this.user = this.config.savedUser || null;
+    if (hasLocal || this.config.channel) {
+      this.status = 'connected';
+      this.connecting = true;
+      this.offline = false;
+      this._emit();
+    } else {
+      this.status = 'reconnecting';
+      this._emit();
+    }
+
+    this.log('Connecting in background with saved session...');
+    this._reconnectingBg = true;
+    for (let t = 0; this._reconnectingBg; t++) {
       try {
         this._newClient();
         await withTimeout(this.tg.connect(), 25000);
         const valid = await withTimeout(this.tg.sessaoValida(), 25000);
         if (valid === false) {
           this.log('Session expired or revoked. Please sign in again.');
+          this._reconnectingBg = false;
+          this.connecting = false;
           this.config.session = '';
+          this.config.savedUser = null;
           await this._saveConfig();
           this.status = 'disconnected';
           this._emit();
           return false;
         }
-        if (this.status !== 'reconnecting') return false;
+        if (!this._reconnectingBg) return false;
+        this._reconnectingBg = false;
         await this._afterLogin();
         return true;
       } catch (e) {
-        if (this.status !== 'reconnecting') return false;
+        if (!this._reconnectingBg) return false;
         const sec = Math.min(5 * (t + 1), 25);
         this.offline = true;
         this.log(`Connection failed (${e.errorMessage || e.message}). Retrying in ${sec}s...`);
         this._emit();
         await new Promise((res) => { this._wakeReconnect = res; setTimeout(res, sec * 1000); });
-      } finally {
-        this.offline = this.status === 'reconnecting' && this.offline;
       }
     }
     return false;
   }
 
   stopReconnect() {
-    if (this.status !== 'reconnecting') return;
+    this._reconnectingBg = false;
+    this.connecting = false;
     this.status = 'disconnected';
     if (this._wakeReconnect) this._wakeReconnect();
     if (this.tg) this.tg.disconnect();
@@ -326,8 +344,10 @@ export class MobileEngine {
   async _afterLogin() {
     this.qr = null;
     this.offline = false;
+    this.connecting = false;
     this.config.session = this.tg.sessionString();
     this.user = await withTimeout(this.tg.me(), 30000);
+    this.config.savedUser = this.user;
     this.log('Signed in as', this.user.name || this.user.phone);
     const ch = await withTimeout(this.tg.ensureChannel(this.config.channel), 60000);
     if (ch.created) this.log('Created private channel:', ch.title);
@@ -343,11 +363,12 @@ export class MobileEngine {
     this._startTimers();
     this._emit();
     // Lightweight auto-backup on app open (Option 2 — no background service)
-    if (this.mediaBackup.settings.enabled) {
-      setTimeout(() => {
-        this.mediaBackup.runBackup({ manual: false }).catch(() => {});
-      }, 2500);
-    }
+    this.mediaBackup.scheduleAutoRun(1800);
+  }
+
+  clearFinishedTransfers() {
+    this.transfers = this.transfers.filter((t) => t.status === 'active');
+    this._emit();
   }
 
   async _loadIndex(fresh) {

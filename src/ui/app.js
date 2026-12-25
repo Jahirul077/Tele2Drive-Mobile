@@ -5,6 +5,7 @@ import { baseOf, norm } from '../core/index-store.js';
 import { icons, iconForFile } from './icons.js';
 import { initNativeUI, saveBlobToDevice, shareBlob } from './native.js';
 import { GalleryLightbox } from './lightbox.js';
+import { COUNTRY_CODES, detectDialCode, combinePhone } from './country-codes.js';
 
 const root = document.getElementById('app');
 
@@ -14,6 +15,8 @@ let currentPath = '/';
 let searchQuery = '';
 let viewMode = localStorage.getItem('skygram_view_mode') === 'grid' ? 'grid' : 'list';
 let loginMode = 'phone'; // phone | qr
+let selectedDial = detectDialCode();
+let localPhoneInput = '';
 let modal = null; // { kind: ... }
 let toastTimer = null;
 let cachedChats = null;
@@ -202,11 +205,13 @@ function renderLogin() {
           ? `
         <div class="card">
           <h2>Sign in with Phone</h2>
-          <p>Include your country code (for example <b>+88017...</b> or <b>+1555...</b>).</p>
-          <label class="field">
-            Phone Number
-            <input id="inpPhone" type="tel" placeholder="+8801700000000" value="${esc(state.phone || '')}" />
-          </label>
+          <p>Country code is auto-detected. Just enter your local number.</p>
+          <div class="row">
+            <select id="selDialCode" style="width:128px;flex:none">
+              ${COUNTRY_CODES.map((c) => `<option value="${esc(c.dial)}" ${selectedDial === c.dial ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}
+            </select>
+            <input id="inpPhone" class="grow" type="tel" inputmode="tel" placeholder="1700000000" value="${esc(localPhoneInput)}" />
+          </div>
           <button class="btn primary full" id="btnSendCode" ${busyFlag ? 'disabled' : ''}>${busyFlag ? 'Sending...' : 'Send Login Code'}</button>
         </div>
       `
@@ -390,30 +395,40 @@ function renderFilesTab() {
 function renderTransfersTab() {
   const list = state.transfers || [];
   if (!list.length) {
-    return `<div class="empty"><b>No transfers yet</b>Uploads and downloads will appear here with live progress.</div>`;
+    return `<div class="empty"><b>No transfers yet</b>Active uploads and downloads will appear here with live progress.</div>`;
   }
+  const active = list.filter((t) => t.status === 'active');
+  const finished = list.filter((t) => t.status !== 'active');
+  const renderItem = (t) => {
+    const pct = t.total > 0 ? Math.min(100, Math.round((t.done / t.total) * 100)) : t.status === 'done' ? 100 : 0;
+    const label = t.type === 'up' ? 'Upload' : 'Download';
+    const statusText = t.status === 'active' ? `${pct}%` : t.status;
+    return `
+      <div class="transfer-item">
+        <div class="transfer-head">
+          <div class="transfer-name">${esc(t.name)}</div>
+          <span class="transfer-badge ${t.status}">${label} · ${esc(statusText)}</span>
+          ${t.cancellable ? `<button class="icon-btn" data-cancel-tx="${esc(t.id)}" aria-label="Cancel">${icons.x}</button>` : ''}
+        </div>
+        <div class="bar ${t.status}"><i style="width:${pct}%"></i></div>
+        <div class="file-sub">
+          <span>${fmtBytes(t.done)} / ${fmtBytes(t.total)}</span>
+          ${t.error ? `<span class="red">${esc(t.error)}</span>` : ''}
+        </div>
+      </div>
+    `;
+  };
   return `<div class="stack">
-    ${list
-      .map((t) => {
-        const pct = t.total > 0 ? Math.min(100, Math.round((t.done / t.total) * 100)) : t.status === 'done' ? 100 : 0;
-        const label = t.type === 'up' ? 'Upload' : 'Download';
-        const statusText = t.status === 'active' ? `${pct}%` : t.status;
-        return `
-          <div class="transfer-item">
-            <div class="transfer-head">
-              <div class="transfer-name">${esc(t.name)}</div>
-              <span class="transfer-badge ${t.status}">${label} · ${esc(statusText)}</span>
-              ${t.cancellable ? `<button class="icon-btn" data-cancel-tx="${esc(t.id)}" aria-label="Cancel">${icons.x}</button>` : ''}
-            </div>
-            <div class="bar ${t.status}"><i style="width:${pct}%"></i></div>
-            <div class="file-sub">
-              <span>${fmtBytes(t.done)} / ${fmtBytes(t.total)}</span>
-              ${t.error ? `<span class="red">${esc(t.error)}</span>` : ''}
-            </div>
-          </div>
-        `;
-      })
-      .join('')}
+    ${active.length ? `<div class="muted" style="font-size:12px;font-weight:600">Active (${active.length})</div>${active.map(renderItem).join('')}` : ''}
+    ${
+      finished.length
+        ? `<div class="row" style="margin-top:${active.length ? '6px' : '0'}">
+             <span class="muted grow" style="font-size:12px;font-weight:600">Recent (${finished.length})</span>
+             <button class="btn small secondary" id="btnClearTransfers">Clear History</button>
+           </div>
+           ${finished.map(renderItem).join('')}`
+        : ''
+    }
   </div>`;
 }
 
@@ -475,7 +490,7 @@ function renderPhotosBackupCard() {
                    )
                    .join('')}
                </div>
-               <button class="btn secondary small full" id="btnSaveAlbums">Save Album Selection</button>`
+               <small class="muted">Changes save & auto-backup immediately.</small>`
             : ''
         }
 
@@ -611,7 +626,7 @@ function renderSettingsTab() {
     <div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.3.0')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.3.1')}</small>
       </div>
       <p>
         ${
@@ -711,7 +726,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>About Skygram</h2>
-      <p>Version 0.3.0 · Unlimited personal cloud powered by Telegram.<br/>Compatible with Tele2Drive desktop (<code>#teledisco-v1</code>). Not affiliated with Telegram.</p>
+      <p>Version 0.3.1 · Unlimited personal cloud powered by Telegram.<br/>Compatible with Tele2Drive desktop (<code>#teledisco-v1</code>). Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }
@@ -825,7 +840,11 @@ function renderModal() {
 function renderMain() {
   const activeTx = (state.transfers || []).some((t) => t.status === 'active');
   const title = activeTab === 'files' ? 'Skygram' : activeTab === 'transfers' ? 'Transfers' : activeTab === 'sync' ? 'Sync' : 'Settings';
-  const subtitle = state.user?.name ? `${state.user.name} · ${state.channel?.title || 'Tele2Drive'}` : 'Connected';
+  const subtitle = state.connecting
+    ? (state.offline ? 'Offline · showing cached files' : 'Connecting...')
+    : state.user?.name
+      ? `${state.user.name} · ${state.channel?.title || 'Skygram'}`
+      : 'Connected';
 
   const tabHtml =
     activeTab === 'files'
@@ -1089,13 +1108,22 @@ function bindEvents() {
     engine.status = 'disconnected';
     render();
   });
+  const dialEl = document.getElementById('selDialCode');
+  if (dialEl) {
+    dialEl.addEventListener('change', () => { selectedDial = dialEl.value; });
+  }
+  const phoneEl = document.getElementById('inpPhone');
+  if (phoneEl) {
+    phoneEl.addEventListener('input', () => { localPhoneInput = phoneEl.value; });
+  }
   on('btnSendCode', 'click', async () => {
-    const phone = document.getElementById('inpPhone')?.value.trim();
-    if (!phone) return toast('Enter your phone number.', true);
+    const raw = document.getElementById('inpPhone')?.value.trim() || localPhoneInput;
+    if (!raw) return toast('Enter your phone number.', true);
+    const fullPhone = combinePhone(selectedDial, raw);
     busyFlag = true;
     render();
     try {
-      await engine.sendCode(phone);
+      await engine.sendCode(fullPhone);
     } catch (e) {
       toast(e.errorMessage || e.message, true);
     } finally {
@@ -1221,6 +1249,10 @@ function bindEvents() {
   on('hiddenMediaInput', 'change', (e) => handlePickedFiles(e.target.files));
 
   // Transfers
+  on('btnClearTransfers', 'click', () => {
+    engine.clearFinishedTransfers();
+    toast('Transfer history cleared.');
+  });
   document.querySelectorAll('[data-cancel-tx]').forEach((el) =>
     el.addEventListener('click', () => engine.cancelTransfer(el.dataset.cancelTx))
   );
@@ -1241,7 +1273,12 @@ function bindEvents() {
       if (enabled && !engine.mediaBackup.settings.albumIds.length) {
         await engine.mediaBackup.loadAlbums();
       }
-      toast(enabled ? 'Auto-backup enabled (runs when app opens).' : 'Auto-backup disabled.');
+      if (enabled) {
+        toast('Auto-backup enabled — syncing new photos...');
+        engine.mediaBackup.scheduleAutoRun(800);
+      } else {
+        toast('Auto-backup disabled.');
+      }
     } catch (err) {
       toast(err.message, true);
     }
@@ -1266,14 +1303,20 @@ function bindEvents() {
       toast(err.message, true);
     }
   });
-  on('btnSaveAlbums', 'click', async () => {
-    const ids = [];
-    document.querySelectorAll('[data-album-id]').forEach((cb) => {
-      if (cb.checked) ids.push(cb.dataset.albumId);
-    });
-    await engine.mediaBackup.updateSettings({ albumIds: ids });
-    toast(`Saved ${ids.length} album(s).`);
-  });
+  // Persist every album checkbox immediately so adding a 4th album never gets wiped
+  // by background re-renders, and trigger auto-backup right away when enabled!
+  document.querySelectorAll('[data-album-id]').forEach((cb) =>
+    cb.addEventListener('change', async () => {
+      const ids = [];
+      document.querySelectorAll('[data-album-id]').forEach((x) => {
+        if (x.checked) ids.push(x.dataset.albumId);
+      });
+      await engine.mediaBackup.updateSettings({ albumIds: ids });
+      if (engine.mediaBackup.settings.enabled && ids.length) {
+        engine.mediaBackup.scheduleAutoRun(1200);
+      }
+    })
+  );
   on('btnBackupNow', 'click', async () => {
     try {
       const n = await engine.mediaBackup.runBackup({ manual: true });
@@ -1544,7 +1587,13 @@ function bindEvents() {
 }
 
 export async function startApp() {
-  await initNativeUI(handleHardwareBack);
+  await initNativeUI(handleHardwareBack, () => {
+    // Returning to the app from Camera/Gallery: automatically check & back up new photos!
+    if (state.status === 'connected' && engine.mediaBackup.settings.enabled) {
+      engine.mediaBackup.scheduleAutoRun(1000);
+    }
+    engine.updater.check({ force: false }).catch(() => {});
+  });
   render();
   await engine.init();
 }

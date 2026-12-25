@@ -257,7 +257,7 @@ public class MediaBackupPlugin extends Plugin {
             return;
         }
         final boolean includeVideos = Boolean.TRUE.equals(call.getBoolean("includeVideos", false));
-        final int limit = call.getInt("limit", 500);
+        final int perAlbumLimit = call.getInt("perAlbumLimit", 1500);
         final Set<String> albumFilter = new HashSet<>();
         JSArray idsArr = call.getArray("albumIds");
         if (idsArr != null) {
@@ -283,10 +283,13 @@ public class MediaBackupPlugin extends Plugin {
                 scanMediaFromUri(cr, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, albumFilter, items);
             }
             Collections.sort(items, (a, b) -> Long.compare(b.dateModified, a.dateModified));
-            int count = Math.min(items.size(), Math.max(1, limit));
+            // Cap per-album instead of globally so a huge Camera folder never hides items in a newly added album!
+            Map<String, Integer> perAlbumCount = new HashMap<>();
             JSArray arr = new JSArray();
-            for (int i = 0; i < count; i++) {
-                MediaItem it = items.get(i);
+            for (MediaItem it : items) {
+                int used = perAlbumCount.containsKey(it.album) ? perAlbumCount.get(it.album) : 0;
+                if (used >= perAlbumLimit) continue;
+                perAlbumCount.put(it.album, used + 1);
                 JSObject obj = new JSObject();
                 obj.put("id", (it.isVideo ? "v_" : "i_") + it.id);
                 obj.put("uri", it.uri);
