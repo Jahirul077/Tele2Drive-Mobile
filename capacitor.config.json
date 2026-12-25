@@ -1,0 +1,19 @@
+{
+  "appId": "com.dimzfrantic.tele2drive.mobile",
+  "appName": "Tele2Drive",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#0e1621",
+    "allowMixedContent": false,
+    "captureInput": true
+  },
+  "plugins": {
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#17212b"
+    }
+  }
+}

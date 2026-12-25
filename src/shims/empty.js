@@ -1,0 +1,10 @@
+export const constants = { F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1 };
+export const promises = {};
+export const createConnection = () => { throw new Error('TCP net is unavailable in browser/WebView'); };
+export const connect = createConnection;
+export const Socket = class {};
+export const readFileSync = () => { throw new Error('fs is unavailable in browser/WebView'); };
+export const writeFileSync = () => { throw new Error('fs is unavailable in browser/WebView'); };
+export const existsSync = () => false;
+export const statSync = () => { throw new Error('fs is unavailable in browser/WebView'); };
+export default { constants, promises, createConnection, connect, Socket, readFileSync, writeFileSync, existsSync, statSync };

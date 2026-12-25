@@ -1,0 +1,1127 @@
+// Tele2Drive Mobile SPA Controller
+import { MobileEngine } from '../core/engine.js';
+import { validateApiKey } from '../core/telegram-client.js';
+import { baseOf, norm } from '../core/index-store.js';
+import { icons, iconForFile } from './icons.js';
+import { initNativeUI, saveBlobToDevice, shareBlob } from './native.js';
+
+const root = document.getElementById('app');
+
+let state = {};
+let activeTab = 'files'; // files | transfers | sync | settings
+let currentPath = '/';
+let searchQuery = '';
+let loginMode = 'phone'; // phone | qr
+let modal = null; // { kind: ... }
+let toastTimer = null;
+let cachedChats = null;
+let busyFlag = false;
+
+const engine = new MobileEngine((next) => {
+  state = next;
+  render();
+});
+
+function esc(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function fmtBytes(n) {
+  const b = Number(n) || 0;
+  if (b < 1024) return b + ' B';
+  if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
+  if (b < 1024 * 1024 * 1024) return (b / (1024 * 1024)).toFixed(1) + ' MB';
+  return (b / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+}
+
+function fmtTime(ms) {
+  if (!ms) return 'Never';
+  const d = new Date(ms);
+  return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function toast(msg, isError = false) {
+  let el = document.querySelector('.toast');
+  if (el) el.remove();
+  el = document.createElement('div');
+  el.className = 'toast' + (isError ? ' error' : '');
+  el.textContent = msg;
+  document.body.appendChild(el);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.remove(), isError ? 4200 : 2800);
+}
+
+function closeModal() {
+  if (modal?.previewUrl) {
+    URL.revokeObjectURL(modal.previewUrl);
+  }
+  modal = null;
+  render();
+}
+
+function handleHardwareBack() {
+  if (modal) {
+    closeModal();
+    return true;
+  }
+  if (state.status === 'connected' && activeTab === 'files') {
+    if (searchQuery) {
+      searchQuery = '';
+      render();
+      return true;
+    }
+    if (currentPath !== '/') {
+      const i = currentPath.lastIndexOf('/');
+      currentPath = i <= 0 ? '/' : currentPath.slice(0, i);
+      render();
+      return true;
+    }
+  }
+  if (state.status === 'connected' && activeTab !== 'files') {
+    activeTab = 'files';
+    render();
+    return true;
+  }
+  return false;
+}
+
+// ---------- Views ----------
+function renderApiSetup(isChange = false) {
+  return `
+    <div class="shell">
+      <div class="topbar">
+        <div class="brand">
+          <img src="./icon.png" alt="Tele2Drive" />
+          <div class="brand-text">
+            <b>Tele2Drive</b>
+            <small>${isChange ? 'Update Telegram API Key' : 'First-time Setup'}</small>
+          </div>
+        </div>
+        ${isChange ? `<button class="icon-btn" id="btnCancelKey">${icons.x}</button>` : ''}
+      </div>
+      <div class="content">
+        <div class="auth-wrap">
+          <div class="auth-hero">
+            <img src="./icon.png" alt="Tele2Drive" />
+            <h1>Connect Telegram API</h1>
+            <p>No app key is baked into this build. Enter your own <code>api_id</code> and <code>api_hash</code> from Telegram.</p>
+          </div>
+          <div class="card">
+            <h2>1. Get your free key</h2>
+            <p>Open <a href="https://my.telegram.org" target="_blank" rel="noopener">my.telegram.org</a> → sign in → <b>API development tools</b> → create an app.</p>
+            <label class="field">
+              api_id (digits)
+              <input id="inpApiId" type="number" inputmode="numeric" placeholder="e.g. 12345678" value="${esc(state.apiId || '')}" />
+            </label>
+            <label class="field">
+              api_hash (32 hex chars)
+              <input id="inpApiHash" type="text" autocomplete="off" autocapitalize="none" placeholder="0123456789abcdef..." />
+            </label>
+            <button class="btn primary full" id="btnSaveKey" ${busyFlag ? 'disabled' : ''}>${busyFlag ? 'Checking with Telegram...' : 'Validate & Save Key'}</button>
+          </div>
+          <div class="notice">
+            Never use official Telegram client keys. Your key stays stored privately on this device.
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderLogin() {
+  const s = state.status;
+  let inner = '';
+
+  if (s === 'reconnecting') {
+    inner = `
+      <div class="card">
+        <h2>${state.offline ? 'Waiting for internet...' : 'Connecting to Telegram...'}</h2>
+        <p>${state.offline ? 'Could not reach Telegram right now. Retrying automatically.' : 'Signing in with your saved session.'}</p>
+        <button class="btn secondary full" id="btnStopReconnect">Sign in with another account</button>
+      </div>
+    `;
+  } else if (s === 'waiting-code') {
+    inner = `
+      <div class="card">
+        <h2>Enter Verification Code</h2>
+        <p>Sent to <b>${esc(state.phone)}</b> (check your Telegram app or SMS).</p>
+        <label class="field">
+          Login Code
+          <input id="inpCode" type="number" inputmode="numeric" placeholder="12345" autocomplete="one-time-code" />
+        </label>
+        <button class="btn primary full" id="btnVerifyCode" ${busyFlag ? 'disabled' : ''}>${busyFlag ? 'Verifying...' : 'Sign In'}</button>
+        <button class="btn secondary full" id="btnBackPhone">Change phone number</button>
+      </div>
+    `;
+  } else if (s === 'waiting-password') {
+    inner = `
+      <div class="card">
+        <h2>Two-Step Verification</h2>
+        <p>Your Telegram account has a cloud password enabled.</p>
+        <label class="field">
+          2FA Password
+          <input id="inp2fa" type="password" placeholder="Telegram cloud password" />
+        </label>
+        <button class="btn primary full" id="btnVerify2fa" ${busyFlag ? 'disabled' : ''}>${busyFlag ? 'Checking...' : 'Unlock Account'}</button>
+      </div>
+    `;
+  } else {
+    inner = `
+      <div class="tabs">
+        <button class="tab ${loginMode === 'phone' ? 'active' : ''}" id="tabPhone">Phone Number</button>
+        <button class="tab ${loginMode === 'qr' ? 'active' : ''}" id="tabQr">QR Code</button>
+      </div>
+      ${
+        loginMode === 'phone'
+          ? `
+        <div class="card">
+          <h2>Sign in with Phone</h2>
+          <p>Include your country code (for example <b>+88017...</b> or <b>+1555...</b>).</p>
+          <label class="field">
+            Phone Number
+            <input id="inpPhone" type="tel" placeholder="+8801700000000" value="${esc(state.phone || '')}" />
+          </label>
+          <button class="btn primary full" id="btnSendCode" ${busyFlag ? 'disabled' : ''}>${busyFlag ? 'Sending...' : 'Send Login Code'}</button>
+        </div>
+      `
+          : `
+        <div class="card">
+          <div class="qr-wrap">
+            <div class="qr-box">
+              ${state.qr?.dataUrl ? `<img src="${state.qr.dataUrl}" alt="Telegram Login QR" />` : 'Generating QR...'}
+            </div>
+            <p style="text-align:center">On another device: Telegram → Settings → Devices → Link Desktop Device</p>
+          </div>
+        </div>
+      `
+      }
+      <button class="btn secondary small" id="btnChangeKey" style="align-self:center">Change API Key (${esc(state.apiId)})</button>
+    `;
+  }
+
+  return `
+    <div class="shell">
+      <div class="topbar">
+        <div class="brand">
+          <img src="./icon.png" alt="Tele2Drive" />
+          <div class="brand-text">
+            <b>Tele2Drive</b>
+            <small>Mobile Companion</small>
+          </div>
+        </div>
+      </div>
+      <div class="content">
+        <div class="auth-wrap">
+          <div class="auth-hero">
+            <img src="./icon.png" alt="Tele2Drive" />
+            <h1>Tele2Drive Mobile</h1>
+            <p>Access the same Telegram drive channels as Tele2Drive on Windows.</p>
+          </div>
+          ${inner}
+          <div class="notice">
+            Beta: keep backups of anything irreplaceable. Your files stay in your own private Telegram channels.
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderBreadcrumbs() {
+  const segs = currentPath === '/' ? [] : currentPath.split('/').filter(Boolean);
+  let html = `<button class="crumb ${segs.length === 0 ? 'active' : ''}" data-nav="/">Drive</button>`;
+  let acc = '';
+  for (let i = 0; i < segs.length; i++) {
+    acc += '/' + segs[i];
+    const isLast = i === segs.length - 1;
+    html += `<span class="crumb-sep">/</span><button class="crumb ${isLast ? 'active' : ''}" data-nav="${esc(acc)}">${esc(segs[i])}</button>`;
+  }
+  return `<div class="breadcrumbs">${html}</div>`;
+}
+
+function renderFilesTab() {
+  const stats = state.stats || { files: 0, dirs: 0, bytes: 0 };
+  const items = searchQuery.trim()
+    ? engine.index.search(searchQuery)
+    : engine.index.list(currentPath).sort((a, b) => {
+        if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
+        return baseOf(a.path).localeCompare(baseOf(b.path));
+      });
+
+  const encWarning = state.crypto?.needsPassword
+    ? `<div class="notice" style="margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:8px">
+         <span>Encrypted files locked.</span>
+         <button class="btn small secondary" id="btnGoUnlock">Unlock</button>
+       </div>`
+    : '';
+
+  const listHtml = items.length
+    ? `<div class="file-list">
+        ${items
+          .map((n) => {
+            const name = baseOf(n.path);
+            if (n.type === 'dir') {
+              const count = engine.index.list(n.path).length;
+              return `
+                <div class="file-item" data-open-dir="${esc(n.path)}">
+                  <div class="file-ic ic-folder">${icons.folder}</div>
+                  <div class="file-meta">
+                    <div class="file-name">${esc(name)}</div>
+                    <div class="file-sub">${searchQuery ? esc(n.path) : `${count} item${count === 1 ? '' : 's'}`}</div>
+                  </div>
+                  <button class="icon-btn" data-node-menu="${esc(n.path)}" aria-label="Actions">${icons.more}</button>
+                </div>
+              `;
+            }
+            const ic = iconForFile(name);
+            const isEnc = (n.parts || []).some((pt) => pt && pt.cx);
+            const sub = `${fmtBytes(n.size)}${n.parts?.length > 1 ? ` · ${n.parts.length} parts` : ''}`;
+            return `
+              <div class="file-item" data-open-file="${esc(n.path)}">
+                <div class="file-ic ${ic.cls}">${ic.svg}</div>
+                <div class="file-meta">
+                  <div class="file-name">${esc(name)}</div>
+                  <div class="file-sub">
+                    <span>${searchQuery ? esc(n.path) : sub}</span>
+                    ${isEnc ? `<span class="badge-enc">${icons.lock}Encrypted</span>` : ''}
+                  </div>
+                </div>
+                <button class="icon-btn" data-node-menu="${esc(n.path)}" aria-label="Actions">${icons.more}</button>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>`
+    : `<div class="empty">
+         <b>${searchQuery ? 'No matching files' : 'This folder is empty'}</b>
+         ${searchQuery ? 'Try another search term.' : 'Tap + to upload files or create a folder, or sync from the Sync tab.'}
+       </div>`;
+
+  return `
+    ${encWarning}
+    <div class="stats-grid">
+      <div class="stat-card"><b>${stats.files}</b><span>Files</span></div>
+      <div class="stat-card"><b>${stats.dirs}</b><span>Folders</span></div>
+      <div class="stat-card"><b>${fmtBytes(stats.bytes)}</b><span>Stored</span></div>
+    </div>
+    <div class="search-bar">
+      ${icons.search}
+      <input id="inpSearch" type="search" placeholder="Search all files & folders..." value="${esc(searchQuery)}" />
+      ${searchQuery ? `<button class="search-clear" id="btnClearSearch">${icons.x}</button>` : ''}
+    </div>
+    ${searchQuery ? `<div class="muted" style="font-size:12px;margin-bottom:8px">${items.length} result(s) for "${esc(searchQuery)}"</div>` : renderBreadcrumbs()}
+    ${listHtml}
+  `;
+}
+
+function renderTransfersTab() {
+  const list = state.transfers || [];
+  if (!list.length) {
+    return `<div class="empty"><b>No transfers yet</b>Uploads and downloads will appear here with live progress.</div>`;
+  }
+  return `<div class="stack">
+    ${list
+      .map((t) => {
+        const pct = t.total > 0 ? Math.min(100, Math.round((t.done / t.total) * 100)) : t.status === 'done' ? 100 : 0;
+        const label = t.type === 'up' ? 'Upload' : 'Download';
+        const statusText = t.status === 'active' ? `${pct}%` : t.status;
+        return `
+          <div class="transfer-item">
+            <div class="transfer-head">
+              <div class="transfer-name">${esc(t.name)}</div>
+              <span class="transfer-badge ${t.status}">${label} · ${esc(statusText)}</span>
+              ${t.cancellable ? `<button class="icon-btn" data-cancel-tx="${esc(t.id)}" aria-label="Cancel">${icons.x}</button>` : ''}
+            </div>
+            <div class="bar ${t.status}"><i style="width:${pct}%"></i></div>
+            <div class="file-sub">
+              <span>${fmtBytes(t.done)} / ${fmtBytes(t.total)}</span>
+              ${t.error ? `<span class="red">${esc(t.error)}</span>` : ''}
+            </div>
+          </div>
+        `;
+      })
+      .join('')}
+  </div>`;
+}
+
+function renderSyncTab() {
+  const sy = state.sync || {};
+  const folders = sy.folders || [];
+  return `<div class="stack">
+    <div class="card">
+      <h2>Sync with Desktop & Telegram</h2>
+      <p>Last sync: <b>${fmtTime(sy.lastSync)}</b><br/>Last remote check: <b>${fmtTime(sy.lastCheck)}</b></p>
+      ${sy.running && sy.progress ? `<div class="notice info">${esc(sy.progress.chat)} (${sy.progress.added || 0} new)</div>` : ''}
+      <div class="row wrap">
+        <button class="btn primary grow" id="btnSyncNow" ${sy.running ? 'disabled' : ''}>${icons.sync} ${sy.running ? 'Syncing...' : 'Sync Now'}</button>
+        <button class="btn secondary" id="btnCheckRemote" ${sy.running ? 'disabled' : ''}>Check Changes</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Folder Channels (${folders.length})</h2>
+      <p>Top-level folders are linked to private Telegram channels so files stay synced both ways.</p>
+      ${
+        folders.length
+          ? folders
+              .map(
+                (f) => `
+              <div class="check-row">
+                <div class="check-meta">
+                  <b>${esc(f.path)} ${f.off ? '<span class="amber">(hidden)</span>' : ''}</b>
+                  <small>Channel: ${esc(f.title)} · ${f.arquivos} file(s)</small>
+                </div>
+                ${
+                  f.off
+                    ? `<button class="btn small secondary" data-reactivate="${esc(f.chave)}">Restore</button>`
+                    : `<button class="btn small danger" data-forget="${esc(f.chave)}">Unlink</button>`
+                }
+              </div>`
+              )
+              .join('')
+          : '<p class="muted">No folder channels linked yet.</p>'
+      }
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <h2 class="grow">Import Telegram Chats</h2>
+        <button class="btn small secondary" id="btnLoadChats">${cachedChats ? 'Refresh' : 'Load Chats'}</button>
+      </div>
+      <p>Selected chats appear under <code>/Telegram/&lt;chat&gt;/</code> organized by type. ${sy.selectedChats ? `(${sy.selectedChats} selected)` : ''}</p>
+      ${
+        cachedChats
+          ? `<div id="chatPickerList">
+               ${cachedChats
+                 .map(
+                   (c) => `
+                 <label class="check-row">
+                   <input type="checkbox" data-chat-key="${esc(c.key)}" ${c.on ? 'checked' : ''} />
+                   <div class="check-meta">
+                     <b>${esc(c.title)}</b>
+                     <small>${esc(c.kind === 'salvas' ? 'Saved Messages' : c.kind === 'canal' ? 'Channel' : 'Group')}${c.synced ? ' · synced' : ''}</small>
+                   </div>
+                 </label>`
+                 )
+                 .join('')}
+             </div>
+             <button class="btn primary full" id="btnSaveChats">Save Chat Selection</button>`
+          : ''
+      }
+    </div>
+  </div>`;
+}
+
+function renderSettingsTab() {
+  const u = state.user || {};
+  const cr = state.crypto || {};
+  return `<div class="stack">
+    <div class="card">
+      <h2>Account</h2>
+      <p><b>${esc(u.name || 'Telegram User')}</b>${u.username ? ` (@${esc(u.username)})` : ''}<br/>Phone: ${esc(u.phone || '-')}<br/>Storage Channel: <b>${esc(state.channel?.title || 'Tele2Drive')}</b></p>
+      <div class="row wrap">
+        <button class="btn secondary grow" id="btnOpenKey">API Key (${esc(state.apiId || '')})</button>
+        <button class="btn danger" id="btnLogout">${icons.logout} Sign Out</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Encryption Vault (AES-256)</h2>
+      <p>
+        ${
+          cr.enabled
+            ? `<span class="green"><b>Enabled & Unlocked</b></span> — new uploads are encrypted before leaving this phone.`
+            : cr.needsPassword
+              ? `<span class="amber"><b>Locked</b></span> — enter your password to open encrypted files from desktop.`
+              : cr.unlocked
+                ? `Unlocked (off for new uploads). Existing encrypted files still open.`
+                : `Off by default. Encrypts files with the same AES-256-CTR vault as Tele2Drive Windows.`
+        }
+      </p>
+      <div class="row wrap">
+        ${
+          cr.needsPassword
+            ? `<button class="btn primary grow" id="btnEncUnlock">${icons.unlock} Unlock Vault</button>`
+            : cr.enabled
+              ? `<button class="btn secondary grow" id="btnEncDisable">Turn Off</button>
+                 <button class="btn secondary" id="btnEncChange">Change Password</button>`
+              : `<button class="btn primary grow" id="btnEncEnable">${icons.lock} Enable Encryption</button>
+                 ${cr.exists ? `<button class="btn secondary" id="btnEncChange">Change Password</button>` : ''}`
+        }
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Activity Log</h2>
+      <pre class="log-box">${esc((state.log || []).slice().reverse().join('\n') || 'No events yet.')}</pre>
+    </div>
+
+    <div class="card">
+      <h2>About Tele2Drive Mobile</h2>
+      <p>Version 0.1.0 · Compatible with Tele2Drive desktop (<code>#teledisco-v1</code>).<br/>Based on Tele2Drive by dimzfrantic & Xerife TeleDisco by Xerife Tech. Not affiliated with Telegram.</p>
+    </div>
+  </div>`;
+}
+
+function renderModal() {
+  if (!modal) return '';
+
+  if (modal.kind === 'fab') {
+    return `
+      <div class="overlay" id="modalOverlay">
+        <div class="sheet">
+          <div class="sheet-title">Add to ${esc(currentPath)}</div>
+          <button class="sheet-action" id="actUploadFiles">${icons.upload} Upload File(s)</button>
+          <button class="sheet-action" id="actUploadMedia">${icons.image} Upload Photo / Video</button>
+          <button class="sheet-action" id="actNewFolder">${icons.newFolder} New Folder</button>
+        </div>
+      </div>
+    `;
+  }
+
+  if (modal.kind === 'node') {
+    const n = modal.node;
+    const name = baseOf(n.path);
+    const isFile = n.type === 'file';
+    return `
+      <div class="overlay" id="modalOverlay">
+        <div class="sheet">
+          <div class="sheet-title">${esc(name)}</div>
+          <div class="sheet-sub">${esc(n.path)}${isFile ? ` · ${fmtBytes(n.size)}` : ' · Folder'}</div>
+          ${isFile ? `<button class="sheet-action" id="actPreview">${icons.eye} Preview</button>` : ''}
+          ${isFile ? `<button class="sheet-action" id="actDownload">${icons.download} Save to Device</button>` : ''}
+          ${isFile ? `<button class="sheet-action" id="actShare">${icons.share} Share</button>` : ''}
+          <button class="sheet-action" id="actRename">${icons.edit} Rename</button>
+          <button class="sheet-action" id="actMove">${icons.move} Move to Folder</button>
+          <button class="sheet-action danger" id="actDelete">${icons.trash} Delete</button>
+        </div>
+      </div>
+    `;
+  }
+
+  if (modal.kind === 'prompt') {
+    return `
+      <div class="overlay center" id="modalOverlay">
+        <div class="sheet">
+          <div class="sheet-title">${esc(modal.title)}</div>
+          ${modal.subtitle ? `<div class="sheet-sub">${esc(modal.subtitle)}</div>` : ''}
+          <input id="inpPrompt" type="${modal.password ? 'password' : 'text'}" value="${esc(modal.value || '')}" placeholder="${esc(modal.placeholder || '')}" />
+          ${modal.secondPlaceholder ? `<input id="inpPrompt2" type="password" placeholder="${esc(modal.secondPlaceholder)}" />` : ''}
+          <div class="row" style="margin-top:6px">
+            <button class="btn secondary grow" id="btnModalCancel">Cancel</button>
+            <button class="btn primary grow" id="btnModalOk">${esc(modal.okLabel || 'OK')}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (modal.kind === 'move') {
+    const folders = engine.index.allFolders().filter((f) => f !== modal.node.path && !f.startsWith(modal.node.path + '/'));
+    return `
+      <div class="overlay center" id="modalOverlay">
+        <div class="sheet">
+          <div class="sheet-title">Move "${esc(baseOf(modal.node.path))}"</div>
+          <label class="field">
+            Destination folder
+            <select id="selMoveDest">
+              ${folders.map((f) => `<option value="${esc(f)}">${esc(f)}</option>`).join('')}
+            </select>
+          </label>
+          <div class="row" style="margin-top:6px">
+            <button class="btn secondary grow" id="btnModalCancel">Cancel</button>
+            <button class="btn primary grow" id="btnModalMoveOk">Move Here</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (modal.kind === 'preview') {
+    let body = `<div class="muted">Downloading from Telegram...</div>`;
+    if (modal.error) body = `<div class="red">${esc(modal.error)}</div>`;
+    else if (modal.text !== undefined) body = `<pre class="preview-text">${esc(modal.text)}</pre>`;
+    else if (modal.previewUrl && modal.mime.startsWith('image/')) body = `<img src="${modal.previewUrl}" alt="${esc(modal.name)}" />`;
+    else if (modal.previewUrl && modal.mime.startsWith('video/')) body = `<video src="${modal.previewUrl}" controls playsinline></video>`;
+    else if (modal.previewUrl && modal.mime.startsWith('audio/')) body = `<audio src="${modal.previewUrl}" controls></audio>`;
+    else if (modal.blob) body = `<p class="muted">Inline preview isn't available for this file type.</p>`;
+    return `
+      <div class="overlay center" id="modalOverlay">
+        <div class="sheet">
+          <div class="row">
+            <div class="sheet-title grow" style="margin:0">${esc(modal.name)}</div>
+            <button class="icon-btn" id="btnModalCancel">${icons.x}</button>
+          </div>
+          <div class="preview-body">${body}</div>
+          ${
+            modal.blob
+              ? `<div class="row">
+                   <button class="btn secondary grow" id="btnPreviewShare">${icons.share} Share</button>
+                   <button class="btn primary grow" id="btnPreviewSave">${icons.download} Save</button>
+                 </div>`
+              : ''
+          }
+        </div>
+      </div>
+    `;
+  }
+
+  return '';
+}
+
+function renderMain() {
+  const activeTx = (state.transfers || []).some((t) => t.status === 'active');
+  const title = activeTab === 'files' ? 'Tele2Drive' : activeTab === 'transfers' ? 'Transfers' : activeTab === 'sync' ? 'Sync' : 'Settings';
+  const subtitle = state.user?.name ? `${state.user.name} · ${state.channel?.title || 'Tele2Drive'}` : 'Connected';
+
+  const tabHtml =
+    activeTab === 'files'
+      ? renderFilesTab()
+      : activeTab === 'transfers'
+        ? renderTransfersTab()
+        : activeTab === 'sync'
+          ? renderSyncTab()
+          : renderSettingsTab();
+
+  return `
+    <div class="shell">
+      <div class="topbar">
+        ${
+          activeTab === 'files' && currentPath !== '/' && !searchQuery
+            ? `<button class="icon-btn" id="btnGoUp" aria-label="Back">${icons.back}</button>`
+            : `<img src="./icon.png" alt="" style="width:28px;height:28px;border-radius:7px" />`
+        }
+        <div class="brand">
+          <div class="brand-text">
+            <b>${title}</b>
+            <small>${esc(subtitle)}</small>
+          </div>
+        </div>
+        <button class="icon-btn ${state.sync?.running ? 'spinning' : ''}" id="btnTopSync" aria-label="Sync">${icons.sync}</button>
+      </div>
+
+      <div class="content with-nav">${tabHtml}</div>
+
+      ${activeTab === 'files' ? `<button class="fab" id="btnFab" aria-label="Add">${icons.plus}</button>` : ''}
+
+      <nav class="bottom-nav">
+        <button class="nav-btn ${activeTab === 'files' ? 'active' : ''}" data-tab="files">${icons.folder}<span>Files</span></button>
+        <button class="nav-btn ${activeTab === 'transfers' ? 'active' : ''}" data-tab="transfers">
+          ${activeTx ? '<span class="nav-dot"></span>' : ''}
+          ${icons.transfer}<span>Transfers</span>
+        </button>
+        <button class="nav-btn ${activeTab === 'sync' ? 'active' : ''}" data-tab="sync">${icons.sync}<span>Sync</span></button>
+        <button class="nav-btn ${activeTab === 'settings' ? 'active' : ''}" data-tab="settings">${icons.settings}<span>Settings</span></button>
+      </nav>
+    </div>
+    <input type="file" id="hiddenFileInput" class="hidden" multiple />
+    <input type="file" id="hiddenMediaInput" class="hidden" multiple accept="image/*,video/*" />
+    ${renderModal()}
+  `;
+}
+
+function render() {
+  // Preserve scroll/search focus when typing in search box
+  const prevSearchFocused = document.activeElement?.id === 'inpSearch';
+  const prevCaret = prevSearchFocused ? document.activeElement.selectionStart : null;
+
+  if (state.status === 'booting') {
+    root.innerHTML = `<div class="shell"><div class="content" style="display:grid;place-items:center"><div style="text-align:center"><img src="./icon.png" width="64" height="64"/><p class="muted">Starting Tele2Drive...</p></div></div></div>`;
+    return;
+  }
+  if (state.status === 'no-key' || modal?.kind === 'apikey') {
+    root.innerHTML = renderApiSetup(modal?.kind === 'apikey');
+    bindEvents();
+    return;
+  }
+  if (state.status !== 'connected') {
+    root.innerHTML = renderLogin();
+    bindEvents();
+    return;
+  }
+  root.innerHTML = renderMain();
+  bindEvents();
+
+  if (prevSearchFocused) {
+    const inp = document.getElementById('inpSearch');
+    if (inp) {
+      inp.focus();
+      if (prevCaret !== null) inp.setSelectionRange(prevCaret, prevCaret);
+    }
+  }
+}
+
+async function openPreview(node) {
+  const name = baseOf(node.path);
+  modal = { kind: 'preview', name, node, mime: '', previewUrl: null, blob: null, text: undefined, error: null };
+  render();
+  try {
+    const res = await engine.downloadFile(node);
+    if (!modal || modal.kind !== 'preview' || modal.node.path !== node.path) return;
+    modal.blob = res.blob;
+    modal.mime = res.mime;
+    if (res.mime.startsWith('text/') || res.mime === 'application/json') {
+      modal.text = (await res.blob.text()).slice(0, 60000);
+    } else if (/^(image|video|audio)\//.test(res.mime)) {
+      modal.previewUrl = URL.createObjectURL(res.blob);
+    }
+    render();
+  } catch (e) {
+    if (modal && modal.kind === 'preview') {
+      modal.error = e.message;
+      render();
+    }
+  }
+}
+
+async function downloadAndSave(node) {
+  toast(`Downloading ${baseOf(node.path)}...`);
+  try {
+    const res = await engine.downloadFile(node);
+    const saved = await saveBlobToDevice(res.blob, res.name);
+    toast(`Saved: ${saved}`);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function downloadAndShare(node) {
+  toast(`Preparing ${baseOf(node.path)}...`);
+  try {
+    const res = await engine.downloadFile(node);
+    await shareBlob(res.blob, res.name);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function handlePickedFiles(files) {
+  if (!files || !files.length) return;
+  const arr = [...files];
+  activeTab = 'transfers';
+  render();
+  for (const f of arr) {
+    try {
+      await engine.uploadFile(f, currentPath);
+      toast(`Uploaded ${f.name}`);
+    } catch (e) {
+      if (!e.cancelled) toast(`Upload failed: ${e.message}`, true);
+    }
+  }
+}
+
+function bindEvents() {
+  const on = (id, ev, fn) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener(ev, fn);
+  };
+
+  // API key form
+  on('btnCancelKey', 'click', closeModal);
+  on('btnSaveKey', 'click', async () => {
+    const apiId = document.getElementById('inpApiId')?.value.trim();
+    const apiHash = document.getElementById('inpApiHash')?.value.trim();
+    if (!apiId || !apiHash) return toast('Enter both api_id and api_hash.', true);
+    busyFlag = true;
+    render();
+    try {
+      await validateApiKey(apiId, apiHash);
+      await engine.setApiKey(apiId, apiHash);
+      if (modal?.kind === 'apikey') modal = null;
+      toast('API key verified and saved.');
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      busyFlag = false;
+      render();
+    }
+  });
+
+  // Login
+  on('tabPhone', 'click', () => {
+    loginMode = 'phone';
+    engine.cancelQr();
+    render();
+  });
+  on('tabQr', 'click', () => {
+    loginMode = 'qr';
+    render();
+    engine.startQr().catch((e) => toast(e.message, true));
+  });
+  on('btnChangeKey', 'click', () => {
+    modal = { kind: 'apikey' };
+    render();
+  });
+  on('btnStopReconnect', 'click', () => engine.stopReconnect());
+  on('btnBackPhone', 'click', () => {
+    engine.status = 'disconnected';
+    render();
+  });
+  on('btnSendCode', 'click', async () => {
+    const phone = document.getElementById('inpPhone')?.value.trim();
+    if (!phone) return toast('Enter your phone number.', true);
+    busyFlag = true;
+    render();
+    try {
+      await engine.sendCode(phone);
+    } catch (e) {
+      toast(e.errorMessage || e.message, true);
+    } finally {
+      busyFlag = false;
+      render();
+    }
+  });
+  on('btnVerifyCode', 'click', async () => {
+    const code = document.getElementById('inpCode')?.value.trim();
+    if (!code) return toast('Enter the login code.', true);
+    busyFlag = true;
+    render();
+    try {
+      await engine.signIn(code);
+    } catch (e) {
+      toast(e.errorMessage || e.message, true);
+    } finally {
+      busyFlag = false;
+      render();
+    }
+  });
+  on('btnVerify2fa', 'click', async () => {
+    const pw = document.getElementById('inp2fa')?.value;
+    if (!pw) return toast('Enter your 2FA password.', true);
+    busyFlag = true;
+    render();
+    try {
+      await engine.checkPassword(pw);
+    } catch (e) {
+      toast(e.errorMessage || e.message, true);
+    } finally {
+      busyFlag = false;
+      render();
+    }
+  });
+
+  // Topbar / Bottom Nav
+  on('btnGoUp', 'click', () => {
+    const i = currentPath.lastIndexOf('/');
+    currentPath = i <= 0 ? '/' : currentPath.slice(0, i);
+    render();
+  });
+  on('btnTopSync', 'click', async () => {
+    try {
+      await engine.syncAll();
+      toast('Synced with Telegram.');
+    } catch (e) {
+      toast(e.message, true);
+    }
+  });
+  document.querySelectorAll('[data-tab]').forEach((b) =>
+    b.addEventListener('click', () => {
+      activeTab = b.dataset.tab;
+      render();
+    })
+  );
+
+  // Files
+  const searchEl = document.getElementById('inpSearch');
+  if (searchEl) {
+    searchEl.addEventListener('input', () => {
+      searchQuery = searchEl.value;
+      render();
+    });
+  }
+  on('btnClearSearch', 'click', () => {
+    searchQuery = '';
+    render();
+  });
+  on('btnGoUnlock', 'click', () => {
+    activeTab = 'settings';
+    render();
+  });
+  document.querySelectorAll('[data-nav]').forEach((el) =>
+    el.addEventListener('click', () => {
+      currentPath = el.dataset.nav;
+      render();
+    })
+  );
+  document.querySelectorAll('[data-open-dir]').forEach((el) =>
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('[data-node-menu]')) return;
+      currentPath = el.dataset.openDir;
+      searchQuery = '';
+      render();
+    })
+  );
+  document.querySelectorAll('[data-open-file]').forEach((el) =>
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('[data-node-menu]')) return;
+      const n = engine.index.get(el.dataset.openFile);
+      if (n) openPreview(n);
+    })
+  );
+  document.querySelectorAll('[data-node-menu]').forEach((el) =>
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const n = engine.index.get(el.dataset.nodeMenu);
+      if (n) {
+        modal = { kind: 'node', node: n };
+        render();
+      }
+    })
+  );
+
+  // FAB & Uploads
+  on('btnFab', 'click', () => {
+    modal = { kind: 'fab' };
+    render();
+  });
+  on('hiddenFileInput', 'change', (e) => handlePickedFiles(e.target.files));
+  on('hiddenMediaInput', 'change', (e) => handlePickedFiles(e.target.files));
+
+  // Transfers
+  document.querySelectorAll('[data-cancel-tx]').forEach((el) =>
+    el.addEventListener('click', () => engine.cancelTransfer(el.dataset.cancelTx))
+  );
+
+  // Sync
+  on('btnSyncNow', 'click', async () => {
+    try {
+      const n = await engine.syncAll();
+      toast(`Sync complete (${n} new file(s)).`);
+    } catch (e) {
+      toast(e.message, true);
+    }
+  });
+  on('btnCheckRemote', 'click', async () => {
+    try {
+      const changed = await engine.checkRemote();
+      toast(changed ? 'Updated from another device.' : 'Already up to date.');
+    } catch (e) {
+      toast(e.message, true);
+    }
+  });
+  document.querySelectorAll('[data-reactivate]').forEach((el) =>
+    el.addEventListener('click', () => {
+      try {
+        engine.reactivateFolder(el.dataset.reactivate);
+        toast('Folder restored.');
+      } catch (e) {
+        toast(e.message, true);
+      }
+    })
+  );
+  document.querySelectorAll('[data-forget]').forEach((el) =>
+    el.addEventListener('click', () => {
+      engine.forgetFolder(el.dataset.forget);
+      toast('Folder unlinked (channel stays on Telegram).');
+    })
+  );
+  on('btnLoadChats', 'click', async () => {
+    try {
+      cachedChats = await engine.listChats();
+      render();
+    } catch (e) {
+      toast(e.message, true);
+    }
+  });
+  on('btnSaveChats', 'click', () => {
+    if (!cachedChats) return;
+    document.querySelectorAll('[data-chat-key]').forEach((cb) => {
+      const c = cachedChats.find((x) => x.key === cb.dataset.chatKey);
+      if (c) c.on = cb.checked;
+    });
+    engine.saveSyncChats(cachedChats);
+    toast('Chat selection saved. Tap Sync Now to import.');
+  });
+
+  // Settings
+  on('btnOpenKey', 'click', () => {
+    modal = { kind: 'apikey' };
+    render();
+  });
+  on('btnLogout', 'click', async () => {
+    if (!confirm('Sign out of Tele2Drive? Your files remain safely in Telegram.')) return;
+    await engine.logout();
+    currentPath = '/';
+    cachedChats = null;
+    toast('Signed out.');
+  });
+  on('btnEncEnable', 'click', () => {
+    modal = {
+      kind: 'prompt',
+      title: 'Enable Encryption (AES-256)',
+      subtitle: state.crypto.exists ? 'Enter your existing vault password:' : 'Create a password (min 6 chars). Keep it safe — lost passwords cannot be recovered.',
+      placeholder: 'Encryption password',
+      password: true,
+      okLabel: 'Enable',
+      onOk: async (pw) => {
+        await engine.enableEncryption(pw);
+        toast('Encryption enabled.');
+      },
+    };
+    render();
+  });
+  on('btnEncUnlock', 'click', () => {
+    modal = {
+      kind: 'prompt',
+      title: 'Unlock Encrypted Files',
+      subtitle: 'Enter the encryption password used on Tele2Drive Windows.',
+      placeholder: 'Encryption password',
+      password: true,
+      okLabel: 'Unlock',
+      onOk: async (pw) => {
+        await engine.unlockEncryption(pw);
+        toast('Vault unlocked.');
+      },
+    };
+    render();
+  });
+  on('btnEncDisable', 'click', async () => {
+    await engine.disableEncryption();
+    toast('Encryption turned off for new uploads.');
+  });
+  on('btnEncChange', 'click', () => {
+    modal = {
+      kind: 'prompt',
+      title: 'Change Encryption Password',
+      placeholder: 'Current password',
+      secondPlaceholder: 'New password (min 6 chars)',
+      password: true,
+      okLabel: 'Update',
+      onOk: async (cur, next) => {
+        await engine.changeEncryptionPassword(cur, next);
+        toast('Password updated.');
+      },
+    };
+    render();
+  });
+
+  // Modal Overlay & Actions
+  on('modalOverlay', 'click', (e) => {
+    if (e.target.id === 'modalOverlay') closeModal();
+  });
+  on('btnModalCancel', 'click', closeModal);
+  on('actUploadFiles', 'click', () => {
+    closeModal();
+    document.getElementById('hiddenFileInput')?.click();
+  });
+  on('actUploadMedia', 'click', () => {
+    closeModal();
+    document.getElementById('hiddenMediaInput')?.click();
+  });
+  on('actNewFolder', 'click', () => {
+    modal = {
+      kind: 'prompt',
+      title: 'New Folder',
+      placeholder: 'Folder name',
+      okLabel: 'Create',
+      onOk: async (name) => {
+        if (!name.trim()) return;
+        await engine.createFolder(currentPath, name.trim());
+        toast('Folder created.');
+      },
+    };
+    render();
+  });
+
+  // Node Actions
+  const mNode = modal?.node;
+  on('actPreview', 'click', () => mNode && openPreview(mNode));
+  on('actDownload', 'click', () => {
+    closeModal();
+    if (mNode) downloadAndSave(mNode);
+  });
+  on('actShare', 'click', () => {
+    closeModal();
+    if (mNode) downloadAndShare(mNode);
+  });
+  on('actRename', 'click', () => {
+    if (!mNode) return;
+    modal = {
+      kind: 'prompt',
+      title: 'Rename',
+      value: baseOf(mNode.path),
+      okLabel: 'Rename',
+      onOk: async (name) => {
+        if (!name.trim()) return;
+        await engine.renameNode(mNode.path, name.trim());
+        toast('Renamed.');
+      },
+    };
+    render();
+  });
+  on('actMove', 'click', () => {
+    if (!mNode) return;
+    modal = { kind: 'move', node: mNode };
+    render();
+  });
+  on('btnModalMoveOk', 'click', async () => {
+    const dest = document.getElementById('selMoveDest')?.value;
+    if (!dest || !mNode) return;
+    try {
+      await engine.moveNode(mNode.path, dest);
+      closeModal();
+      toast('Moved.');
+    } catch (e) {
+      toast(e.message, true);
+    }
+  });
+  on('actDelete', 'click', async () => {
+    if (!mNode) return;
+    const isTop = norm(mNode.path).split('/').length === 2 && mNode.type === 'dir';
+    const msg = isTop
+      ? `Remove folder "${baseOf(mNode.path)}" from the drive? Its private channel stays safe on Telegram.`
+      : `Delete "${baseOf(mNode.path)}"?`;
+    if (!confirm(msg)) return;
+    closeModal();
+    try {
+      await engine.deleteNode(mNode.path);
+      toast('Deleted.');
+    } catch (e) {
+      toast(e.message, true);
+    }
+  });
+
+  // Generic Prompt OK
+  on('btnModalOk', 'click', async () => {
+    const fn = modal?.onOk;
+    const v1 = document.getElementById('inpPrompt')?.value ?? '';
+    const v2 = document.getElementById('inpPrompt2')?.value ?? '';
+    closeModal();
+    if (fn) {
+      try {
+        await fn(v1, v2);
+      } catch (e) {
+        toast(e.message, true);
+      }
+    }
+  });
+
+  // Preview Save / Share
+  on('btnPreviewSave', 'click', async () => {
+    if (!modal?.blob) return;
+    try {
+      const saved = await saveBlobToDevice(modal.blob, modal.name);
+      toast(`Saved: ${saved}`);
+    } catch (e) {
+      toast(e.message, true);
+    }
+  });
+  on('btnPreviewShare', 'click', async () => {
+    if (!modal?.blob) return;
+    try {
+      await shareBlob(modal.blob, modal.name);
+    } catch (e) {
+      toast(e.message, true);
+    }
+  });
+}
+
+export async function startApp() {
+  await initNativeUI(handleHardwareBack);
+  render();
+  await engine.init();
+}

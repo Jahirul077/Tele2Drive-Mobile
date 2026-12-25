@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Tele2Drive</string>
+    <string name="title_activity_main">Tele2Drive</string>
+    <string name="package_name">com.dimzfrantic.tele2drive.mobile</string>
+    <string name="custom_url_scheme">com.dimzfrantic.tele2drive.mobile</string>
+</resources>
