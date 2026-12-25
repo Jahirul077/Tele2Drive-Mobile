@@ -16,10 +16,32 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        skygram {
+            def ksPath = System.getenv("SKYGRAM_KEYSTORE_PATH") ?: "${rootDir}/../.signing/skygram.keystore"
+            def ksFile = file(ksPath)
+            if (ksFile.exists()) {
+                storeFile ksFile
+                storePassword System.getenv("SKYGRAM_KEYSTORE_PASS") ?: "skygram-ci-pass"
+                keyAlias System.getenv("SKYGRAM_KEY_ALIAS") ?: "skygram"
+                keyPassword System.getenv("SKYGRAM_KEY_PASS") ?: "skygram-ci-pass"
+                v1SigningEnabled true
+                v2SigningEnabled true
+            }
+        }
+    }
     buildTypes {
+        debug {
+            if (signingConfigs.skygram.storeFile != null && signingConfigs.skygram.storeFile.exists()) {
+                signingConfig signingConfigs.skygram
+            }
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (signingConfigs.skygram.storeFile != null && signingConfigs.skygram.storeFile.exists()) {
+                signingConfig signingConfigs.skygram
+            }
         }
     }
 }

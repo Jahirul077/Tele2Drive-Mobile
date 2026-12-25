@@ -12,4 +12,5 @@ android/local.properties
 *.aab
 *.jks
 *.keystore
+.signing/
 .apikey.txt

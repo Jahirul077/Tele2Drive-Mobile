@@ -46,24 +46,41 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      # Reuse the same signing keystore across builds so in-app updates install
-      # smoothly over existing versions without losing login or data.
-      - name: Cache persistent signing keystore
+      # Use a single explicit keystore path (.signing/skygram.keystore) wired directly
+      # into android/app/build.gradle signingConfigs.skygram so EVERY release shares the
+      # exact same certificate and in-app updates install cleanly without "App not installed".
+      - name: Restore signing keystore from cache
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: tele2drive-signing-keystore-v1
+          path: .signing/skygram.keystore
+          key: skygram-signing-keystore-v2
 
-      - name: Ensure persistent signing keystore exists
+      - name: Prepare signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SKYGRAM_KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASSWORD || 'skygram-ci-pass' }}
+          SKYGRAM_KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'skygram' }}
+          SKYGRAM_KEY_PASS: ${{ secrets.KEY_PASSWORD || 'skygram-ci-pass' }}
         run: |
-          mkdir -p ~/.android
-          if [ ! -f ~/.android/debug.keystore ]; then
+          mkdir -p .signing
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > .signing/skygram.keystore
+            echo "Loaded signing keystore from GitHub Secret."
+          elif [ ! -f .signing/skygram.keystore ]; then
             keytool -genkeypair -v \
-              -keystore ~/.android/debug.keystore \
-              -storepass android -alias androiddebugkey -keypass android \
+              -keystore .signing/skygram.keystore \
+              -storepass "$SKYGRAM_KEYSTORE_PASS" \
+              -alias "$SKYGRAM_KEY_ALIAS" \
+              -keypass "$SKYGRAM_KEY_PASS" \
               -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Tele2Drive Mobile,O=Tele2Drive,C=US"
+              -dname "CN=Skygram,O=Skygram,C=US"
+            echo "Generated NEW persistent signing keystore at .signing/skygram.keystore"
+          else
+            echo "Reusing cached signing keystore at .signing/skygram.keystore"
           fi
+          CERT_FP=$(keytool -list -v -keystore .signing/skygram.keystore -storepass "$SKYGRAM_KEYSTORE_PASS" -alias "$SKYGRAM_KEY_ALIAS" | grep -m1 "SHA256:" | awk '{print $2}')
+          echo "Signing cert SHA-256: $CERT_FP"
+          echo "CERT_SHA256=$CERT_FP" >> "$GITHUB_ENV"
 
       - name: Ensure Android project is synced
         run: |
@@ -75,14 +92,25 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x android/gradlew
 
-      - name: Build APK
+      - name: Build Signed Release APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
+        env:
+          SKYGRAM_KEYSTORE_PATH: ${{ github.workspace }}/.signing/skygram.keystore
+          SKYGRAM_KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASSWORD || 'skygram-ci-pass' }}
+          SKYGRAM_KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'skygram' }}
+          SKYGRAM_KEY_PASS: ${{ secrets.KEY_PASSWORD || 'skygram-ci-pass' }}
+        run: ./gradlew assembleRelease --no-daemon
 
-      - name: Copy APK and generate latest.json metadata
+      - name: Copy APK, verify signature, and generate latest.json metadata
         run: |
           mkdir -p out-apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk out-apk/Tele2Drive-Mobile.apk
+          cp android/app/build/outputs/apk/release/app-release.apk out-apk/Tele2Drive-Mobile.apk
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER=$(find "$SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$APKSIGNER" ]; then
+            echo "Verifying APK with $APKSIGNER"
+            "$APKSIGNER" verify --print-certs out-apk/Tele2Drive-Mobile.apk
+          fi
           SIZE=$(stat -c%s out-apk/Tele2Drive-Mobile.apk)
           VER="${{ steps.version.outputs.version }}"
           TAG="${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.version.outputs.tag }}"
@@ -91,7 +119,8 @@ jobs:
             "tag": "$TAG",
             "version": "$VER",
             "url": "https://github.com/${{ github.repository }}/releases/download/$TAG/Tele2Drive-Mobile.apk",
-            "size": $SIZE
+            "size": $SIZE,
+            "certSha256": "$CERT_SHA256"
           }
           EOF
           cat out-apk/latest.json
