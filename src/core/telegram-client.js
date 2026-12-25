@@ -44,7 +44,7 @@ export class TelegramStorage {
       autoReconnect: true,
       useWSS: true,
       deviceModel: 'Skygram Mobile',
-      appVersion: '0.3.2',
+      appVersion: '0.3.3',
       systemVersion: 'Android',
     });
     this.client.setLogLevel('error');

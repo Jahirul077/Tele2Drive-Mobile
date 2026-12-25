@@ -6,6 +6,7 @@ import { icons, iconForFile } from './icons.js';
 import { initNativeUI, saveBlobToDevice, shareBlob } from './native.js';
 import { GalleryLightbox } from './lightbox.js';
 import { COUNTRY_CODES, detectDialCode, combinePhone } from './country-codes.js';
+import { guessMime } from '../core/telegram-client.js';
 
 const root = document.getElementById('app');
 
@@ -626,7 +627,7 @@ function renderSettingsTab() {
     <div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.3.2')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.3.3')}</small>
       </div>
       <p>
         ${
@@ -726,7 +727,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>About Skygram</h2>
-      <p>Version 0.3.2 · Unlimited personal cloud powered by Telegram.<br/>Compatible with Tele2Drive desktop (<code>#teledisco-v1</code>). Not affiliated with Telegram.</p>
+      <p>Version 0.3.3 · Unlimited personal cloud powered by Telegram.<br/>Compatible with Tele2Drive desktop (<code>#teledisco-v1</code>). Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }
@@ -757,11 +758,45 @@ function renderModal() {
           <div class="sheet-title">${esc(name)}</div>
           <div class="sheet-sub">${esc(n.path)}${isFile ? ` · ${fmtBytes(n.size)}` : ' · Folder'}</div>
           ${isFile ? `<button class="sheet-action" id="actPreview">${icons.eye} Preview</button>` : ''}
+          ${isFile ? `<button class="sheet-action" id="actDetails">${icons.info} Details</button>` : ''}
           ${isFile ? `<button class="sheet-action" id="actDownload">${icons.download} Save to Device</button>` : ''}
           ${isFile ? `<button class="sheet-action" id="actShare">${icons.share} Share</button>` : ''}
           <button class="sheet-action" id="actRename">${icons.edit} Rename</button>
           <button class="sheet-action" id="actMove">${icons.move} Move to Folder</button>
           <button class="sheet-action danger" id="actDelete">${icons.trash} Delete</button>
+        </div>
+      </div>
+    `;
+  }
+
+  if (modal.kind === 'details') {
+    const n = modal.node;
+    const name = baseOf(n.path);
+    const mime = guessMime(n.path);
+    const size = Number(n.size) || 0;
+    const isEnc = (n.parts || []).some((pt) => pt && pt.cx);
+    const partsCount = (n.parts || []).length;
+    const firstPart = n.parts?.[0];
+    const storageLoc = firstPart?.chat ? `Folder Channel (${firstPart.chat.id})` : 'Main Channel';
+    const dt = n.mtime ? new Date(n.mtime).toLocaleString() : 'Unknown';
+    return `
+      <div class="overlay center" id="modalOverlay">
+        <div class="sheet">
+          <div class="row">
+            <div class="sheet-title grow" style="margin:0">File Details</div>
+            <button class="icon-btn" id="btnModalCancel">${icons.x}</button>
+          </div>
+          <div class="detail-list">
+            <div class="detail-row"><span>Name</span><b>${esc(name)}</b></div>
+            <div class="detail-row"><span>Path</span><b>${esc(n.path)}</b></div>
+            <div class="detail-row"><span>Quality</span><b class="orig">Original (Lossless)</b></div>
+            <div class="detail-row"><span>Size</span><b>${fmtBytes(size)} (${size.toLocaleString()} B)</b></div>
+            <div class="detail-row"><span>Type</span><b>${esc(mime)}</b></div>
+            <div class="detail-row"><span>Modified</span><b>${esc(dt)}</b></div>
+            <div class="detail-row"><span>Stored in</span><b>${esc(storageLoc)}</b></div>
+            <div class="detail-row"><span>Telegram Msg</span><b>#${firstPart?.msgId ?? '-'}${partsCount > 1 ? ` (${partsCount} parts)` : ''}</b></div>
+            <div class="detail-row"><span>Encryption</span><b>${isEnc ? 'AES-256-CTR' : 'Off'}</b></div>
+          </div>
         </div>
       </div>
     `;
@@ -1495,6 +1530,11 @@ function bindEvents() {
   on('actPreview', 'click', () => {
     closeModal();
     if (mNode) openPreview(mNode);
+  });
+  on('actDetails', 'click', () => {
+    if (!mNode) return;
+    modal = { kind: 'details', node: mNode };
+    render();
   });
   on('actDownload', 'click', () => {
     closeModal();

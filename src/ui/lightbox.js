@@ -1,6 +1,7 @@
 // Full-screen Gallery Lightbox with pinch-to-zoom, double-tap zoom, pan, swipe prev/next,
 // and native hardware-accelerated video playback for Android WebView.
 import { baseOf } from '../core/index-store.js';
+import { guessMime } from '../core/telegram-client.js';
 import { icons } from './icons.js';
 import { saveBlobToDevice, shareBlob, cacheBlobForPlayback } from './native.js';
 
@@ -31,6 +32,8 @@ export class GalleryLightbox {
     this.currentBlob = null;
     this.currentName = '';
     this.currentMime = '';
+    this.currentMeta = null; // { width, height, duration }
+    this.currentFromCache = false;
     this.cleanupMedia = null;
     this.loadToken = 0;
     this.cancelLoad = null;
@@ -63,6 +66,7 @@ export class GalleryLightbox {
           <b class="lb-name"></b>
           <small class="lb-sub"></small>
         </div>
+        <button class="icon-btn" data-lb="info" aria-label="Details">${icons.info}</button>
         <button class="icon-btn" data-lb="share" aria-label="Share">${icons.share}</button>
         <button class="icon-btn" data-lb="save" aria-label="Save">${icons.download}</button>
         <button class="icon-btn lb-del" data-lb="delete" aria-label="Delete">${icons.trash}</button>
@@ -78,6 +82,7 @@ export class GalleryLightbox {
     el.querySelector('[data-lb="close"]').addEventListener('click', () => this.close());
     el.querySelector('[data-lb="prev"]').addEventListener('click', () => this.go(-1));
     el.querySelector('[data-lb="next"]').addEventListener('click', () => this.go(1));
+    el.querySelector('[data-lb="info"]').addEventListener('click', () => this.showDetails());
     el.querySelector('[data-lb="save"]').addEventListener('click', () => this.saveCurrent());
     el.querySelector('[data-lb="share"]').addEventListener('click', () => this.shareCurrent());
     el.querySelector('[data-lb="delete"]').addEventListener('click', () => this.deleteCurrent());
@@ -142,6 +147,8 @@ export class GalleryLightbox {
     }
     this._disposeMedia();
     this.currentBlob = null;
+    this.currentMeta = null;
+    this.currentFromCache = false;
     this.scale = 1;
     this.tx = 0;
     this.ty = 0;
@@ -186,14 +193,21 @@ export class GalleryLightbox {
 
       this.currentBlob = res.blob;
       this.currentMime = res.mime;
+      this.currentFromCache = !!res.fromCache;
       this._updateChrome();
 
       if (res.mime.startsWith('image/')) {
         const url = URL.createObjectURL(res.blob);
         this.cleanupMedia = () => URL.revokeObjectURL(url);
         stage.innerHTML = `<div class="lb-img-wrap"><img class="lb-img" src="${url}" alt="${esc(name)}" draggable="false" /></div>`;
+        const imgEl = stage.querySelector('.lb-img');
+        imgEl.addEventListener('load', () => {
+          if (token === this.loadToken && imgEl.naturalWidth) {
+            this.currentMeta = { width: imgEl.naturalWidth, height: imgEl.naturalHeight };
+          }
+        });
         hint.textContent = res.fromCache ? 'Pinch or double-tap to zoom · Cached' : 'Pinch or double-tap to zoom';
-        this._attachImageGestures(stage.querySelector('.lb-img-wrap'), stage.querySelector('.lb-img'));
+        this._attachImageGestures(stage.querySelector('.lb-img-wrap'), imgEl);
         this._prefetchNeighbors();
       } else if (res.mime.startsWith('video/')) {
         const playable = await cacheBlobForPlayback(res.blob, name);
@@ -204,6 +218,15 @@ export class GalleryLightbox {
         this.cleanupMedia = playable.cleanup;
         stage.innerHTML = `<video class="lb-video" src="${playable.url}" controls playsinline autoplay></video>`;
         const vid = stage.querySelector('.lb-video');
+        vid.addEventListener('loadedmetadata', () => {
+          if (token === this.loadToken) {
+            this.currentMeta = {
+              width: vid.videoWidth || 0,
+              height: vid.videoHeight || 0,
+              duration: Number.isFinite(vid.duration) ? vid.duration : 0,
+            };
+          }
+        });
         vid.addEventListener('error', () => {
           hint.textContent = 'Format not supported inline — tap Save or Share to open in VLC / player.';
         });
@@ -411,6 +434,64 @@ export class GalleryLightbox {
     } catch (e) {
       this.onToast(e.message, true);
     }
+  }
+
+  showDetails() {
+    if (!this.el) return;
+    const old = this.el.querySelector('.lb-info-overlay');
+    if (old) { old.remove(); return; }
+    const node = this.items[this.index];
+    if (!node) return;
+    const name = baseOf(node.path);
+    const mime = this.currentMime || guessMime(node.path);
+    const size = Number(node.size) || 0;
+    const meta = this.currentMeta;
+    const isEnc = (node.parts || []).some((pt) => pt && pt.cx);
+    const partsCount = (node.parts || []).length;
+    const firstPart = node.parts?.[0];
+    const storageLoc = firstPart?.chat ? `Folder Channel (${firstPart.chat.id})` : 'Main Channel';
+    const dt = node.mtime ? new Date(node.mtime).toLocaleString() : 'Unknown';
+
+    let dimRow = '';
+    if (meta?.width && meta?.height) {
+      const mp = mime.startsWith('image/') ? ` (${((meta.width * meta.height) / 1e6).toFixed(1)} MP)` : '';
+      dimRow = `<div class="detail-row"><span>Dimensions</span><b>${meta.width} × ${meta.height}${mp}</b></div>`;
+    }
+    let durRow = '';
+    if (meta?.duration) {
+      const m = Math.floor(meta.duration / 60);
+      const s = Math.floor(meta.duration % 60).toString().padStart(2, '0');
+      durRow = `<div class="detail-row"><span>Duration</span><b>${m}:${s}</b></div>`;
+    }
+
+    const overlay = document.createElement('div');
+    overlay.className = 'lb-info-overlay';
+    overlay.innerHTML = `
+      <div class="sheet">
+        <div class="row">
+          <div class="sheet-title grow" style="margin:0">File Details</div>
+          <button class="icon-btn" data-close-info="1">${icons.x}</button>
+        </div>
+        <div class="detail-list">
+          <div class="detail-row"><span>Name</span><b>${esc(name)}</b></div>
+          <div class="detail-row"><span>Path</span><b>${esc(node.path)}</b></div>
+          <div class="detail-row"><span>Quality</span><b class="orig">Original (Lossless)</b></div>
+          <div class="detail-row"><span>Size</span><b>${fmtBytes(size)} (${size.toLocaleString()} B)</b></div>
+          <div class="detail-row"><span>Type</span><b>${esc(mime)}</b></div>
+          ${dimRow}
+          ${durRow}
+          <div class="detail-row"><span>Modified</span><b>${esc(dt)}</b></div>
+          <div class="detail-row"><span>Stored in</span><b>${esc(storageLoc)}</b></div>
+          <div class="detail-row"><span>Telegram Msg</span><b>#${firstPart?.msgId ?? '-'}${partsCount > 1 ? ` (${partsCount} parts)` : ''}</b></div>
+          <div class="detail-row"><span>Encryption</span><b>${isEnc ? 'AES-256-CTR' : 'Off'}</b></div>
+          <div class="detail-row"><span>Preview</span><b>${this.currentFromCache ? 'Local Cache (Instant)' : 'Telegram Cloud'}</b></div>
+        </div>
+      </div>
+    `;
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay || e.target.closest('[data-close-info]')) overlay.remove();
+    });
+    this.el.appendChild(overlay);
   }
 
   async deleteCurrent() {
