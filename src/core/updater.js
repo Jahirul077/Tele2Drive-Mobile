@@ -6,7 +6,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 const AppUpdater = registerPlugin('AppUpdater');
 
 export const REPO = 'Jahirul077/Tele2Drive-Mobile';
-export const FALLBACK_VERSION = '0.5.1';
+export const FALLBACK_VERSION = '0.6.0';
 const CHECK_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 const LATEST_JSON_URL = `https://github.com/${REPO}/releases/latest/download/latest.json`;
 const DIRECT_APK_URL = `https://github.com/${REPO}/releases/latest/download/Tele2Drive-Mobile.apk`;
@@ -32,35 +32,41 @@ export function isNewerVersion(remote, current) {
   return false;
 }
 
-export function detectAppUpdate(config, currentVersion, now = Date.now()) {
+export function detectAppUpdate(config, currentVersion, now = Date.now(), currentCode = 0) {
   const prev = config?.lastSeenVersion ? String(config.lastSeenVersion).trim() : '';
+  const prevCode = Number(config?.lastSeenVersionCode) || 0;
   const cur = String(currentVersion || FALLBACK_VERSION).trim();
+  const curCode = Number(currentCode) || 0;
   const hasExistingAccount = !!config?.session;
   if (!prev) {
     return {
       changed: true,
       justUpdated: hasExistingAccount,
       lastSeenVersion: cur,
+      lastSeenVersionCode: curCode,
       lastUpdatedAt: now,
       previousVersion: null,
       noticeDismissedVersion: null,
     };
   }
-  if (isNewerVersion(cur, prev)) {
+  const codeNewer = curCode > 0 && prevCode > 0 && curCode > prevCode;
+  if (isNewerVersion(cur, prev) || codeNewer) {
     return {
       changed: true,
       justUpdated: true,
       lastSeenVersion: cur,
+      lastSeenVersionCode: curCode,
       lastUpdatedAt: now,
       previousVersion: prev,
       noticeDismissedVersion: null,
     };
   }
-  if (cur !== prev) {
+  if (cur !== prev || (curCode > 0 && curCode !== prevCode)) {
     return {
       changed: true,
       justUpdated: false,
       lastSeenVersion: cur,
+      lastSeenVersionCode: curCode,
       lastUpdatedAt: now,
       previousVersion: null,
       noticeDismissedVersion: config?.updateNoticeDismissedVersion || null,
@@ -73,6 +79,7 @@ export class UpdaterManager {
   constructor(engine) {
     this.e = engine;
     this.currentVersion = FALLBACK_VERSION;
+    this.currentVersionCode = 0;
     this.available = null; // { version, tag, url, size, notes, htmlUrl, publishedAt }
     this.checking = false;
     this.downloading = false;
@@ -122,6 +129,7 @@ export class UpdaterManager {
       try {
         const v = await AppUpdater.getAppVersion();
         if (v?.versionName) this.currentVersion = v.versionName;
+        if (v?.versionCode) this.currentVersionCode = Number(v.versionCode) || 0;
       } catch {}
       if (!this._listenerAdded) {
         this._listenerAdded = true;
@@ -132,9 +140,10 @@ export class UpdaterManager {
       }
     }
 
-    const upd = detectAppUpdate(this.e.config, this.currentVersion);
+    const upd = detectAppUpdate(this.e.config, this.currentVersion, Date.now(), this.currentVersionCode);
     if (upd.changed) {
       this.e.config.lastSeenVersion = upd.lastSeenVersion;
+      if (upd.lastSeenVersionCode) this.e.config.lastSeenVersionCode = upd.lastSeenVersionCode;
       this.e.config.lastUpdatedAt = upd.lastUpdatedAt;
       this.lastUpdatedAt = upd.lastUpdatedAt;
       if (upd.justUpdated) {
@@ -157,7 +166,7 @@ export class UpdaterManager {
       }
       await this.e._saveConfig();
     }
-    this.e._emit();
+    this.e._emitNow();
   }
 
   async _fetchLatestReleaseInfo() {

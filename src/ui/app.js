@@ -38,6 +38,7 @@ let lastModalKind = '';
 let lastRenderedPath = '/';
 let lastRenderedTab = 'files';
 let searchDebounce = null;
+let shownUpdateToastVer = null;
 
 function displayChannelTitle(title) {
   const t = String(title || '').trim();
@@ -139,6 +140,10 @@ function handleHardwareBack() {
   }
   if (modal) {
     closeModal();
+    return true;
+  }
+  if (state.status === 'connected' && activeTab === 'memories' && state.memories?.activeGroup) {
+    engine.memories.closeGroup();
     return true;
   }
   if (state.status === 'connected' && activeTab === 'files') {
@@ -458,6 +463,86 @@ function renderFilesTab() {
   `;
 }
 
+function renderMemoriesTab() {
+  const mem = state.memories || { groups: [], activeGroup: null, items: [] };
+  const active = mem.activeGroup;
+
+  if (active) {
+    const items = mem.items || [];
+    const members = mem.memberCount || active.memberCount || 0;
+    return `
+      <div class="mem-toolbar">
+        <button class="btn primary grow" id="btnMemUpload">${icons.upload} Add Photo / Video</button>
+        <button class="btn secondary" id="btnMemInvite" data-mem-invite="${esc(active.id)}">${icons.link} Invite</button>
+        <button class="icon-btn ${mem.loadingItems ? 'spinning' : ''}" id="btnMemRefresh" aria-label="Refresh" style="border:1px solid var(--border);background:var(--panel)">${icons.sync}</button>
+      </div>
+      <div class="muted" style="font-size:12px;margin:-4px 0 10px">
+        ${members ? `${members} member${members === 1 ? '' : 's'} · ` : ''}${items.length} photo(s) & video(s) · Original quality
+      </div>
+      ${mem.error ? `<div class="notice" style="margin-bottom:10px">${esc(mem.error)}</div>` : ''}
+      ${
+        mem.loadingItems && !items.length
+          ? `<div class="empty"><b>Loading shared memories...</b>Fetching photos & videos from the group.</div>`
+          : !items.length
+            ? `<div class="empty"><b>No memories yet</b>Tap <b>Add Photo / Video</b> to upload in original quality, or <b>Invite</b> friends to join this private group!</div>`
+            : `<div class="file-grid">
+                 ${items
+                   .map((n, i) => {
+                     const name = n.name || baseOf(n.path);
+                     const ic = iconForFile(name);
+                     const wantsThumb = isPreviewableThumb(name);
+                     const cachedUrl = wantsThumb ? engine.peekThumbUrl(n) : null;
+                     const isVid = isVideoFile(name);
+                     return `
+                       <div class="grid-tile" data-open-mem-idx="${i}" ${wantsThumb && !cachedUrl ? `data-mem-idx="${i}" data-thumb-mode="grid"` : ''}>
+                         ${cachedUrl ? `<img src="${cachedUrl}" alt="${esc(name)}" decoding="async" />` : `<div class="grid-fallback">${ic.svg}</div>`}
+                         ${isVid ? `<span class="grid-badge">VIDEO</span>` : ''}
+                         <div class="mem-sender">${esc(n.senderName || 'Friend')}</div>
+                       </div>
+                     `;
+                   })
+                   .join('')}
+               </div>`
+      }
+    `;
+  }
+
+  const groups = mem.groups || [];
+  return `<div class="stack">
+    <div class="mem-hero">
+      <h2>Memories — Private Group Albums</h2>
+      <p>Create a private album for trips & events with 3, 10, or 100+ friends. Everyone can upload, view, download & share original-quality photos and videos together.</p>
+      <div class="row wrap">
+        <button class="btn primary grow" id="btnMemCreate">${icons.plus} New Memory</button>
+        <button class="btn secondary grow" id="btnMemJoin">${icons.link} Join by Link</button>
+      </div>
+      <div class="row wrap">
+        <button class="btn secondary small grow" id="btnMemPickExisting">${icons.users} Add Existing Group</button>
+        <button class="btn secondary small" id="btnMemScan" ${mem.loadingList ? 'disabled' : ''}>${icons.sync} ${mem.loadingList ? 'Scanning...' : 'Scan'}</button>
+      </div>
+    </div>
+    ${mem.error ? `<div class="notice">${esc(mem.error)}</div>` : ''}
+    ${
+      groups.length
+        ? groups
+            .map(
+              (g) => `
+            <div class="mem-card" data-open-mem="${esc(g.id)}">
+              <div class="mem-ic">${icons.users}</div>
+              <div class="mem-meta">
+                <b>${esc(g.title)}</b>
+                <small>${g.memberCount ? `${g.memberCount} members · ` : ''}${g.lastCount ? `${g.lastCount} items` : 'Tap to open'}</small>
+              </div>
+              <button class="btn small secondary" data-mem-invite="${esc(g.id)}">${icons.share}</button>
+              <button class="icon-btn" data-mem-menu="${esc(g.id)}" aria-label="Options">${icons.more}</button>
+            </div>`
+            )
+            .join('')
+        : `<div class="empty"><b>No Memory albums yet</b>Tap <b>New Memory</b> to create a private group album and share the invite link with your friends!</div>`
+    }
+  </div>`;
+}
+
 function renderTransfersTab() {
   const list = state.transfers || [];
   if (!list.length) {
@@ -722,7 +807,7 @@ function renderSettingsTab() {
           ? `<div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.5.1')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.6.0')}</small>
       </div>
       <p>
         ${
@@ -865,7 +950,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>About MeghSilo</h2>
-      <p>Version 0.5.1${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
+      <p>Version 0.6.0${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }
@@ -1008,24 +1093,85 @@ function renderModal() {
     `;
   }
 
+  if (modal.kind === 'mem-menu') {
+    const g = modal.group;
+    return `
+      <div class="overlay" id="modalOverlay">
+        <div class="sheet">
+          <div class="sheet-title">${esc(g.title)}</div>
+          <div class="sheet-sub">Private Memory Group Album</div>
+          <button class="sheet-action" id="actMemShareLink">${icons.share} Share Invite Link</button>
+          <button class="sheet-action" id="actMemCopyLink">${icons.link} Copy Invite Link</button>
+          <button class="sheet-action danger" id="actMemRemove">${icons.trash} Remove from Memories</button>
+        </div>
+      </div>
+    `;
+  }
+
+  if (modal.kind === 'mem-pick') {
+    const cands = modal.candidates || [];
+    return `
+      <div class="overlay center" id="modalOverlay">
+        <div class="sheet">
+          <div class="row">
+            <div class="sheet-title grow" style="margin:0">Add Existing Group</div>
+            <button class="icon-btn" id="btnModalCancel">${icons.x}</button>
+          </div>
+          <div class="sheet-sub">Pick a private Telegram group or channel to view as a Memory album.</div>
+          <div style="max-height:55vh;overflow-y:auto">
+            ${
+              cands.length
+                ? cands
+                    .map(
+                      (c, i) => `
+                    <button class="sheet-action" data-pick-mem-cand="${i}" style="margin-bottom:6px">
+                      ${icons.users}
+                      <span class="grow" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.title)}</span>
+                      <small class="muted">${c.kind}${c.memberCount ? ` · ${c.memberCount}` : ''}</small>
+                    </button>`
+                    )
+                    .join('')
+                : '<p class="muted">No groups found on your Telegram account yet.</p>'
+            }
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   return '';
 }
 
 function getTabHtml() {
   if (activeTab === 'files') return renderFilesTab();
+  if (activeTab === 'memories') return renderMemoriesTab();
   if (activeTab === 'transfers') return renderTransfersTab();
   if (activeTab === 'sync') return renderSyncTab();
   return renderSettingsTab();
 }
 
 function getHeaderInfo() {
-  const title = activeTab === 'files' ? 'MeghSilo' : activeTab === 'transfers' ? 'Transfers' : activeTab === 'sync' ? 'Sync' : 'Settings';
-  const subtitle = state.connecting
-    ? (state.offline ? 'Offline · showing cached files' : 'Connecting...')
-    : state.user?.name
-      ? `${state.user.name} · ${displayChannelTitle(state.channel?.title)}`
-      : 'Connected';
-  const showBack = activeTab === 'files' && currentPath !== '/' && !searchQuery;
+  const activeMem = activeTab === 'memories' ? state.memories?.activeGroup : null;
+  const title = activeMem
+    ? activeMem.title
+    : activeTab === 'files'
+      ? 'MeghSilo'
+      : activeTab === 'memories'
+        ? 'Memories'
+        : activeTab === 'transfers'
+          ? 'Transfers'
+          : activeTab === 'sync'
+            ? 'Sync'
+            : 'Settings';
+  const ver = state.updater?.currentVersion ? ` · v${state.updater.currentVersion}` : '';
+  const subtitle = activeMem
+    ? `${state.memories?.memberCount ? `${state.memories.memberCount} members · ` : ''}Private Memory Album`
+    : state.connecting
+      ? (state.offline ? `Offline · cached files${ver}` : `Connecting...${ver}`)
+      : state.user?.name
+        ? `${state.user.name} · ${displayChannelTitle(state.channel?.title)}${ver}`
+        : `Connected${ver}`;
+  const showBack = (activeTab === 'files' && currentPath !== '/' && !searchQuery) || !!activeMem;
   return { title, subtitle, showBack };
 }
 
@@ -1056,6 +1202,7 @@ function ensureMainShell() {
 
       <nav class="bottom-nav" id="bottomNav">
         <button class="nav-btn" data-tab="files">${icons.folder}<span>Files</span></button>
+        <button class="nav-btn" data-tab="memories">${icons.users}<span>Memories</span></button>
         <button class="nav-btn" data-tab="transfers">${icons.transfer}<span>Transfers</span></button>
         <button class="nav-btn" data-tab="sync">${icons.sync}<span>Sync</span></button>
         <button class="nav-btn" data-tab="settings">${icons.settings}<span>Settings</span></button>
@@ -1063,6 +1210,7 @@ function ensureMainShell() {
     </div>
     <input type="file" id="hiddenFileInput" class="hidden" multiple />
     <input type="file" id="hiddenMediaInput" class="hidden" multiple accept="image/*,video/*" />
+    <input type="file" id="hiddenMemoryInput" class="hidden" multiple accept="image/*,video/*" />
     <div id="modalHost"></div>
   `;
 
@@ -1072,6 +1220,11 @@ function ensureMainShell() {
   // One-time delegated shell listeners (zero re-binding when opening folders!)
   document.getElementById('topbarLeading')?.addEventListener('click', (e) => {
     if (!e.target.closest('#btnGoUp')) return;
+    if (activeTab === 'memories' && state.memories?.activeGroup) {
+      engine.memories.closeGroup();
+      lastScrollTop = 0;
+      return;
+    }
     const i = currentPath.lastIndexOf('/');
     currentPath = i <= 0 ? '/' : currentPath.slice(0, i);
     lastScrollTop = 0;
@@ -1100,9 +1253,46 @@ function ensureMainShell() {
   });
   document.getElementById('hiddenFileInput')?.addEventListener('change', (e) => handlePickedFiles(e.target.files));
   document.getElementById('hiddenMediaInput')?.addEventListener('change', (e) => handlePickedFiles(e.target.files));
+  document.getElementById('hiddenMemoryInput')?.addEventListener('change', async (e) => {
+    const files = e.target.files;
+    const g = state.memories?.activeGroup;
+    if (!files?.length || !g) return;
+    toast(`Uploading ${files.length} item(s) to ${g.title}...`);
+    const n = await engine.memories.uploadFiles(g.id, files);
+    e.target.value = '';
+    if (n > 0) toast(`Shared ${n} item(s) with ${g.title}!`);
+  });
 
-  // Single delegated handler for all folder/file/breadcrumb/menu taps inside #contentArea
+  // Single delegated handler for all folder/file/breadcrumb/menu/memory taps inside #contentArea
   contentEl?.addEventListener('click', (e) => {
+    const memInvite = e.target.closest('[data-mem-invite]');
+    if (memInvite) {
+      e.stopPropagation();
+      shareMemoryInvite(memInvite.dataset.memInvite);
+      return;
+    }
+    const memMenu = e.target.closest('[data-mem-menu]');
+    if (memMenu) {
+      e.stopPropagation();
+      const g = (state.memories?.groups || []).find((x) => String(x.id) === String(memMenu.dataset.memMenu));
+      if (g) {
+        modal = { kind: 'mem-menu', group: g };
+        render();
+      }
+      return;
+    }
+    const openMem = e.target.closest('[data-open-mem]');
+    if (openMem) {
+      engine.memories.openGroup(openMem.dataset.openMem);
+      return;
+    }
+    const openMemIdx = e.target.closest('[data-open-mem-idx]');
+    if (openMemIdx) {
+      const items = state.memories?.items || [];
+      const idx = parseInt(openMemIdx.dataset.openMemIdx, 10) || 0;
+      if (items.length) lightbox.open(items, idx);
+      return;
+    }
     const menuBtn = e.target.closest('[data-node-menu]');
     if (menuBtn) {
       e.stopPropagation();
@@ -1140,15 +1330,19 @@ function ensureMainShell() {
 
   contentEl?.addEventListener('scroll', () => {
     lastScrollTop = contentEl.scrollTop;
-    isScrolling = true;
+    if (!isScrolling) {
+      isScrolling = true;
+      engine.setScrolling(true);
+    }
     clearTimeout(scrollEndTimer);
     scrollEndTimer = setTimeout(() => {
       isScrolling = false;
+      engine.setScrolling(false);
       if (pendingRender) {
         pendingRender = false;
         render();
       }
-    }, 240);
+    }, 140);
   }, { passive: true });
 
   return shell;
@@ -1184,6 +1378,10 @@ function computeContentSig() {
   if (s.status !== 'connected') return base + `|${loginMode}|${!!s.qr?.dataUrl}|${s.apiSource}`;
   if (activeTab === 'files') {
     return `${base}|${currentPath}|${searchQuery}|${viewMode}|${sortMode}|${themeMode}|${s.security?.hiddenUnlocked}|${(s.security?.hiddenFolders || []).join(',')}|${s.stats?.files || 0}|${s.stats?.dirs || 0}|${s.stats?.bytes || 0}|${s.crypto?.needsPassword}|${s.user?.name || ''}|${s.channel?.title || ''}`;
+  }
+  if (activeTab === 'memories') {
+    const m = s.memories || {};
+    return `${base}|${m.activeGroup?.id || ''}|${m.loadingList}|${m.loadingItems}|${m.error || ''}|${m.memberCount || 0}|${(m.groups || []).map((g) => `${g.id}:${g.title}:${g.lastCount}:${g.memberCount}`).join(',')}|${(m.items || []).length}:${m.items?.[0]?.msgId || 0}`;
   }
   if (activeTab === 'transfers') {
     const tx = (s.transfers || []).map((t) => `${t.id}:${t.status}:${t.done}:${t.total}`).join(',');
@@ -1277,7 +1475,7 @@ function render(force = false) {
 
     bindEvents({ contentOnly: true });
 
-    if (activeTab === 'files') {
+    if (activeTab === 'files' || (activeTab === 'memories' && state.memories?.activeGroup)) {
       setupThumbLoader(contentEl);
     }
 
@@ -1303,6 +1501,13 @@ function render(force = false) {
     lastModalKind = nextKind;
     modalHost.innerHTML = renderModal();
     if (modal) bindEvents({ modalOnly: true });
+  }
+
+  // Unmistakable toast notification once right after upgrading to a new version
+  if (state.updater?.showUpdatedNotice && state.updater?.justUpdatedVersion && shownUpdateToastVer !== state.updater.justUpdatedVersion) {
+    shownUpdateToastVer = state.updater.justUpdatedVersion;
+    const prev = state.updater.previousVersion ? ` from v${state.updater.previousVersion}` : '';
+    toast(`MeghSilo updated to v${state.updater.justUpdatedVersion}${prev}!`);
   }
 }
 
@@ -1330,13 +1535,16 @@ function setupThumbLoader(scrollRoot) {
     thumbObserver.disconnect();
     thumbObserver = null;
   }
-  const nodes = scrollRoot.querySelectorAll('[data-thumb-path]');
+  const nodes = scrollRoot.querySelectorAll('[data-thumb-path], [data-mem-idx]');
   if (!nodes.length) return;
 
   const loadEl = (el) => {
-    const path = el.dataset.thumbPath;
-    if (!path) return;
-    const node = engine.index.get(path);
+    let node = null;
+    if (el.dataset.memIdx !== undefined) {
+      node = (state.memories?.items || [])[parseInt(el.dataset.memIdx, 10)];
+    } else if (el.dataset.thumbPath) {
+      node = engine.index.get(el.dataset.thumbPath);
+    }
     if (!node) return;
     const alreadyMem = !!engine.peekThumbUrl(node);
     engine.loadThumbUrl(node, () => document.body.contains(el)).then((url) => {
@@ -1395,6 +1603,29 @@ async function downloadAndShare(node) {
     await shareBlob(res.blob, res.name);
   } catch (e) {
     toast(e.message, true);
+  }
+}
+
+async function shareMemoryInvite(groupId, copyOnly = false) {
+  try {
+    const link = await engine.memories.getInviteLink(groupId);
+    if (!link) return toast('Could not get invite link.', true);
+    if (!copyOnly && navigator.share) {
+      await navigator.share({
+        title: 'Join my MeghSilo Memory Album',
+        text: 'Join our private MeghSilo Memory group to upload & download original photos and videos together:',
+        url: link,
+      });
+      return;
+    }
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(link);
+      toast('Invite link copied! Share it with friends.');
+    } else {
+      prompt('Copy this invite link:', link);
+    }
+  } catch (e) {
+    if (e?.name !== 'AbortError') toast(e.message || 'Could not share link.', true);
   }
 }
 
@@ -1556,6 +1787,61 @@ function bindEvents({ contentOnly = false, modalOnly = false } = {}) {
   on('btnGoUnlock', 'click', () => {
     activeTab = 'settings';
     render();
+  });
+
+  // Memories Tab Actions
+  on('btnMemCreate', 'click', () => {
+    modal = {
+      kind: 'prompt',
+      title: 'Create Memory Album',
+      subtitle: 'Creates a private Telegram group where every friend you invite can upload & download original photos and videos.',
+      placeholder: "e.g. Cox's Bazar Trip 2026",
+      okLabel: 'Create',
+      onOk: async (name) => {
+        if (!name.trim()) return;
+        toast('Creating private Memory album...');
+        await engine.memories.createGroup(name.trim());
+        toast('Memory created! Tap Invite to add friends.');
+      },
+    };
+    render();
+  });
+  on('btnMemJoin', 'click', () => {
+    modal = {
+      kind: 'prompt',
+      title: 'Join Memory Album',
+      subtitle: 'Paste the private Telegram invite link (t.me/+...) from your friend.',
+      placeholder: 'https://t.me/+...',
+      okLabel: 'Join',
+      onOk: async (link) => {
+        if (!link.trim()) return;
+        toast('Joining Memory group...');
+        await engine.memories.joinGroup(link.trim());
+        toast('Joined Memory album!');
+      },
+    };
+    render();
+  });
+  on('btnMemScan', 'click', async () => {
+    await engine.memories.refreshGroups();
+    toast('Scanned Telegram for Memory albums.');
+  });
+  on('btnMemPickExisting', 'click', async () => {
+    try {
+      toast('Loading your Telegram groups...');
+      const candidates = await engine.memories.loadCandidates();
+      modal = { kind: 'mem-pick', candidates };
+      render();
+    } catch (e) {
+      toast(e.message, true);
+    }
+  });
+  on('btnMemUpload', 'click', () => {
+    document.getElementById('hiddenMemoryInput')?.click();
+  });
+  on('btnMemRefresh', 'click', async () => {
+    await engine.memories.refreshItems();
+    toast('Memories refreshed.');
   });
 
   // Transfers
@@ -1984,6 +2270,33 @@ function bindEvents({ contentOnly = false, modalOnly = false } = {}) {
       toast(e.message, true);
     }
   });
+
+  const mGroup = modal?.group;
+  on('actMemShareLink', 'click', () => {
+    closeModal();
+    if (mGroup) shareMemoryInvite(mGroup.id, false);
+  });
+  on('actMemCopyLink', 'click', () => {
+    closeModal();
+    if (mGroup) shareMemoryInvite(mGroup.id, true);
+  });
+  on('actMemRemove', 'click', async () => {
+    if (!mGroup) return;
+    if (!confirm(`Remove "${mGroup.title}" from Memories? The Telegram group and all photos stay completely safe.`)) return;
+    closeModal();
+    await engine.memories.removeGroup(mGroup.id);
+    toast('Removed from Memories list.');
+  });
+  document.querySelectorAll('[data-pick-mem-cand]').forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      const c = modal?.candidates?.[parseInt(btn.dataset.pickMemCand, 10)];
+      closeModal();
+      if (c) {
+        await engine.memories.addExistingGroup(c);
+        toast(`Added "${c.title}" to Memories.`);
+      }
+    })
+  );
 
   // Generic Prompt OK
   on('btnModalOk', 'click', async () => {

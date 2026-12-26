@@ -38,7 +38,10 @@ export class MediaCache {
     this.isNative = Capacitor.isNativePlatform();
     this.mem = new Map(); // key -> { blob, size, at }
     this.memBytes = 0;
+    this.uriMem = new Map(); // key -> converted file:// URL (zero base64!)
     this.meta = {}; // key -> { file, size, mime, at }
+    this._totalBytes = 0;
+    this._saveTimer = null;
     this._loadMeta();
   }
 
@@ -49,9 +52,28 @@ export class MediaCache {
     } catch {
       this.meta = {};
     }
+    this._recomputeTotal();
+  }
+
+  _recomputeTotal() {
+    let sum = 0;
+    for (const e of Object.values(this.meta)) sum += Number(e?.size) || 0;
+    this._totalBytes = sum;
   }
 
   _saveMeta() {
+    if (this._saveTimer) return;
+    this._saveTimer = setTimeout(() => {
+      this._saveTimer = null;
+      try {
+        localStorage.setItem(META_KEY, JSON.stringify(this.meta));
+      } catch {}
+    }, 1500);
+  }
+
+  _saveMetaNow() {
+    clearTimeout(this._saveTimer);
+    this._saveTimer = null;
     try {
       localStorage.setItem(META_KEY, JSON.stringify(this.meta));
     } catch {}
@@ -61,11 +83,51 @@ export class MediaCache {
     if (!this.isNative) {
       return { count: this.mem.size, bytes: this.memBytes };
     }
-    const entries = Object.values(this.meta);
     return {
-      count: entries.length,
-      bytes: entries.reduce((sum, e) => sum + (Number(e.size) || 0), 0),
+      count: Object.keys(this.meta).length,
+      bytes: this._totalBytes,
     };
+  }
+
+  /**
+   * Zero-copy native thumbnail URI (Capacitor.convertFileSrc) so Android WebView decodes
+   * cached thumbnails natively in C++ off the JS main thread — zero atob(), zero Blob!
+   */
+  async getUri(rawKey) {
+    if (!this.isNative) return null;
+    const k = safeKey(rawKey);
+    if (!k || !this.meta[k]) return null;
+    const cached = this.uriMem.get(k);
+    if (cached) {
+      const entry = this.meta[k];
+      if (entry && Date.now() - (entry.at || 0) > 60_000) {
+        entry.at = Date.now();
+        this._saveMeta();
+      }
+      return cached;
+    }
+    const entry = this.meta[k];
+    try {
+      const r = await Filesystem.getUri({
+        path: `${CACHE_DIR}/${entry.file}`,
+        directory: Directory.Cache,
+      });
+      if (r?.uri) {
+        const url = Capacitor.convertFileSrc(r.uri);
+        this.uriMem.set(k, url);
+        if (Date.now() - (entry.at || 0) > 60_000) {
+          entry.at = Date.now();
+          this._saveMeta();
+        }
+        return url;
+      }
+    } catch {
+      this._totalBytes = Math.max(0, this._totalBytes - (Number(entry.size) || 0));
+      delete this.meta[k];
+      this.uriMem.delete(k);
+      this._saveMeta();
+    }
+    return null;
   }
 
   async get(rawKey, fallbackMime) {
@@ -89,13 +151,17 @@ export class MediaCache {
         });
         if (r?.data) {
           const blob = base64ToBlob(r.data, entry.mime || fallbackMime);
-          entry.at = Date.now();
-          this._saveMeta();
+          if (Date.now() - (entry.at || 0) > 60_000) {
+            entry.at = Date.now();
+            this._saveMeta();
+          }
           this._putMem(k, blob);
           return blob;
         }
       } catch {
+        this._totalBytes = Math.max(0, this._totalBytes - (Number(entry.size) || 0));
         delete this.meta[k];
+        this.uriMem.delete(k);
         this._saveMeta();
       }
     }
@@ -133,29 +199,34 @@ export class MediaCache {
         directory: Directory.Cache,
         recursive: true,
       });
+      const prevSize = Number(this.meta[k]?.size) || 0;
       this.meta[k] = {
         file,
         size: blob.size,
         mime: mime || blob.type || 'application/octet-stream',
         at: Date.now(),
       };
+      this._totalBytes = Math.max(0, this._totalBytes - prevSize) + blob.size;
+      this.uriMem.delete(k);
       this._saveMeta();
-      await this._evict();
+      if (this._totalBytes > MAX_NATIVE_BYTES) {
+        await this._evict();
+      }
     } catch {}
   }
 
   async _evict() {
-    let entries = Object.entries(this.meta);
-    let total = entries.reduce((sum, [, e]) => sum + (Number(e.size) || 0), 0);
-    if (total <= MAX_NATIVE_BYTES) return;
+    if (this._totalBytes <= MAX_NATIVE_BYTES) return;
+    const entries = Object.entries(this.meta);
     entries.sort((a, b) => (a[1].at || 0) - (b[1].at || 0));
     for (const [k, e] of entries) {
-      if (total <= MAX_NATIVE_BYTES * 0.85) break;
+      if (this._totalBytes <= MAX_NATIVE_BYTES * 0.85) break;
       try {
         await Filesystem.deleteFile({ path: `${CACHE_DIR}/${e.file}`, directory: Directory.Cache });
       } catch {}
-      total -= Number(e.size) || 0;
+      this._totalBytes = Math.max(0, this._totalBytes - (Number(e.size) || 0));
       delete this.meta[k];
+      this.uriMem.delete(k);
     }
     this._saveMeta();
   }
@@ -163,8 +234,10 @@ export class MediaCache {
   async clear() {
     this.mem.clear();
     this.memBytes = 0;
+    this.uriMem.clear();
     this.meta = {};
-    this._saveMeta();
+    this._totalBytes = 0;
+    this._saveMetaNow();
     if (!this.isNative) return;
     try {
       await Filesystem.rmdir({

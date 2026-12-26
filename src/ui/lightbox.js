@@ -136,6 +136,8 @@ export class GalleryLightbox {
     const hasBlob = !!this.currentBlob;
     this.el.querySelector('[data-lb="save"]').disabled = !hasBlob;
     this.el.querySelector('[data-lb="share"]').disabled = !hasBlob;
+    const delBtn = this.el.querySelector('[data-lb="delete"]');
+    if (delBtn) delBtn.style.display = node?.isMemory ? 'none' : '';
   }
 
   async _loadCurrent() {
@@ -483,6 +485,7 @@ export class GalleryLightbox {
           <div class="detail-row"><span>Modified</span><b>${esc(dt)}</b></div>
           <div class="detail-row"><span>Stored in</span><b>${esc(storageLoc)}</b></div>
           <div class="detail-row"><span>Telegram Msg</span><b>#${firstPart?.msgId ?? '-'}${partsCount > 1 ? ` (${partsCount} parts)` : ''}</b></div>
+          ${node.senderName ? `<div class="detail-row"><span>Uploaded by</span><b>${esc(node.senderName)}</b></div>` : ''}
           <div class="detail-row"><span>Encryption</span><b>${isEnc ? 'AES-256-CTR' : 'Off'}</b></div>
           <div class="detail-row"><span>Preview</span><b>${this.currentFromCache ? 'Local Cache (Instant)' : 'Telegram Cloud'}</b></div>
         </div>

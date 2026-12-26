@@ -7,6 +7,7 @@ import { FoldersManager } from './folders.js';
 import { MediaBackupManager } from './media-backup.js';
 import { MediaCache } from './media-cache.js';
 import { UpdaterManager } from './updater.js';
+import { MemoriesManager } from './memories.js';
 import { createPinRecord, verifyPin, isPathHidden } from './security.js';
 import { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal, nomeSeguro } from './sync.js';
 import { keyId, createVault, wrapKey, openVault, bytesToBase64, base64ToBytes } from './crypto-vault.js';
@@ -68,9 +69,11 @@ export class MobileEngine {
     this.mediaBackup = new MediaBackupManager(this);
     this.mediaCache = new MediaCache();
     this.updater = new UpdaterManager(this);
-    this.thumbUrls = new Map(); // cacheKey -> objectURL
+    this.memories = new MemoriesManager(this);
+    this.thumbUrls = new Map(); // cacheKey -> objectURL or native file:// URI
     this._thumbQueue = [];
     this._thumbInFlight = 0;
+    this._scrolling = false;
     this.hiddenUnlocked = false;
     this.appLocked = !!(this.config.appLock && this.config.appLock.enabled);
 
@@ -88,9 +91,27 @@ export class MobileEngine {
   }
 
   _emit() {
-    clearTimeout(this._emitTimer);
-    // Throttled at 180ms to keep scrolling smooth during active uploads/syncs
-    this._emitTimer = setTimeout(() => this._onState(this.state()), 180);
+    // True throttle (140ms): updates smoothly without starving during active sync/uploads
+    if (this._emitTimer) return;
+    this._emitTimer = setTimeout(() => {
+      this._emitTimer = null;
+      this._onState(this.state());
+    }, 140);
+  }
+
+  _emitNow() {
+    if (this._emitTimer) {
+      clearTimeout(this._emitTimer);
+      this._emitTimer = null;
+    }
+    this._onState(this.state());
+  }
+
+  setScrolling(scrolling) {
+    const next = !!scrolling;
+    if (this._scrolling === next) return;
+    this._scrolling = next;
+    if (!next) this._pumpThumbQueue();
   }
 
   _saveConfig() {
@@ -158,6 +179,7 @@ export class MobileEngine {
       mediaBackup: this.mediaBackup.info(),
       cache: this.mediaCache.stats(),
       updater: this.updater.info(),
+      memories: this.memories.info(),
       security: {
         appLockEnabled: !!(this.config.appLock && this.config.appLock.enabled),
         appLocked: this.appLocked,
@@ -179,33 +201,32 @@ export class MobileEngine {
     if (this.config.appLock?.enabled && !this._hasUnlockedOnce) this.appLocked = true;
     if (this.config.savedUser && !this.user) this.user = this.config.savedUser;
 
+    // Detect app updates IMMEDIATELY (never blocked behind IndexedDB index load!)
+    this.updater.init().then(() => {
+      setTimeout(() => { this.updater.check({ force: false }).catch(() => {}); }, 2500);
+    }).catch(() => {});
+
     if (!this._api()) {
       this.status = 'no-key';
       this.connecting = false;
-      this._emit();
+      this._emitNow();
       return;
     }
     if (!this.config.session) {
       this.status = 'disconnected';
       this.connecting = false;
-      this._emit();
+      this._emitNow();
       return;
     }
 
     // Ensure we stay on Files while connecting in background (no login/loading flash!)
     this.status = 'connected';
     this.connecting = true;
-    this._emit();
+    this._emitNow();
 
     await idxPromise;
-    // Initialize backup ledger & updater in parallel without delaying Files UI
-    Promise.all([
-      this.mediaBackup.init().catch(() => {}),
-      this.updater.init().catch(() => {}),
-    ]).then(() => {
-      this._emit();
-      setTimeout(() => { this.updater.check({ force: false }).catch(() => {}); }, 2500);
-    });
+    // Initialize backup ledger in background without delaying Files UI
+    this.mediaBackup.init().then(() => this._emit()).catch(() => {});
 
     await this.resume();
   }
@@ -1030,7 +1051,8 @@ export class MobileEngine {
   }
 
   _pumpThumbQueue() {
-    while (this._thumbInFlight < 4 && this._thumbQueue.length) {
+    if (this._scrolling) return;
+    while (this._thumbInFlight < 2 && this._thumbQueue.length) {
       const task = this._thumbQueue.shift();
       if (this.thumbUrls.has(task.key)) {
         task.resolve(this.thumbUrls.get(task.key));
@@ -1046,7 +1068,7 @@ export class MobileEngine {
         .catch(() => task.resolve(null))
         .finally(() => {
           this._thumbInFlight--;
-          this._pumpThumbQueue();
+          setTimeout(() => this._pumpThumbQueue(), 12);
         });
     }
   }
@@ -1070,13 +1092,23 @@ export class MobileEngine {
 
     const thumbCacheKey = `th_${cacheKey}`;
 
-    // 1) Pre-saved tiny disk thumbnail (fastest, ~10-25 KB)
+    // 1) Zero-copy native URI (Android WebView decodes off the JS main thread!)
+    const nativeUri = await this.mediaCache.getUri(thumbCacheKey);
+    if (nativeUri) {
+      this.thumbUrls.set(cacheKey, nativeUri);
+      return nativeUri;
+    }
+
+    // 2) In-memory/web disk thumbnail (~10-25 KB)
     const savedThumb = await this.mediaCache.get(thumbCacheKey, 'image/jpeg');
     if (savedThumb) {
       return this._storeThumb(cacheKey, savedThumb, false);
     }
 
-    // 2) Tiny Telegram server-side thumbnail (5-30 KB) when connected
+    // Yield a frame before network/decoding work so taps & scrolls stay silky smooth
+    await new Promise((r) => setTimeout(r, 16));
+
+    // 3) Tiny Telegram server-side thumbnail (5-30 KB) when connected
     const firstPart = node.parts?.[0];
     if (this.tg && firstPart) {
       const tgThumb = await this.tg.getThumbnailBlob(firstPart);
@@ -1085,7 +1117,7 @@ export class MobileEngine {
       }
     }
 
-    // 3) Cached full image -> downscale once & persist tiny thumb
+    // 4) Cached full image -> downscale once & persist tiny thumb
     if (isImg) {
       const fullCached = await this.mediaCache.get(cacheKey, mime);
       if (fullCached) {
@@ -1093,7 +1125,7 @@ export class MobileEngine {
       }
     }
 
-    // 4) Local phone URI (<= 8 MB) -> downscale once & persist tiny thumb
+    // 5) Local phone URI (<= 8 MB) -> downscale once & persist tiny thumb
     if (isImg) {
       const local = await this.mediaBackup.readLocalIfBackedUp(node.path, mime, 8 * 1024 * 1024);
       if (local) {
@@ -1101,7 +1133,7 @@ export class MobileEngine {
       }
     }
 
-    // 5) Fallback for small unencrypted images (<= 4 MB): download once & cache tiny thumb
+    // 6) Fallback for small unencrypted images (<= 4 MB): download once & cache tiny thumb
     if (this.tg && isImg && firstPart && !firstPart.cx && (node.size || 0) > 0 && (node.size || 0) <= 4 * 1024 * 1024) {
       try {
         const res = await this.downloadFile(node, { skipTransferLog: true });

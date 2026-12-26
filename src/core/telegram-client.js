@@ -7,8 +7,20 @@ import { applyCTR, createEncryptor } from './crypto-vault.js';
 
 export const CHANNEL_TITLE = 'MeghSilo';
 export const CHANNEL_MARK = '#teledisco-v1';
+export const MEMORY_MARK = '#meghsilo-memory-v1';
 export const INDEX_FILE_NAME = 'teledisco-indice.json';
 export const PART_LIMIT = 1900 * 1024 * 1024; // 1.9 GB split limit (matches desktop)
+
+export function parseInviteHash(input) {
+  const s = String(input || '').trim();
+  if (!s) return null;
+  const plus = s.match(/t\.me\/\+([A-Za-z0-9_-]+)/i);
+  if (plus) return plus[1];
+  const join = s.match(/t\.me\/joinchat\/([A-Za-z0-9_-]+)/i);
+  if (join) return join[1];
+  if (/^[A-Za-z0-9_-]{10,48}$/.test(s)) return s;
+  return null;
+}
 
 const CHUNK = 512 * 1024; // 512 KiB download chunk (smooth progress on mobile networks)
 const PARALLEL_DL = 3;
@@ -44,7 +56,7 @@ export class TelegramStorage {
       autoReconnect: true,
       useWSS: true,
       deviceModel: 'MeghSilo Mobile',
-      appVersion: '0.5.1',
+      appVersion: '0.6.0',
       systemVersion: 'Android',
     });
     this.client.setLogLevel('error');
@@ -425,6 +437,139 @@ export class TelegramStorage {
       await this.client.invoke(new Api.channels.DeleteMessages({ channel, id: slice }));
       slice.forEach((id) => this._msgCache.delete(pre + ':' + id));
     }
+  }
+
+  async createMemoryGroup(titulo) {
+    const res = await this.client.invoke(
+      new Api.channels.CreateChannel({
+        title: String(titulo).slice(0, 128),
+        about: `MeghSilo Memories shared album. Upload & download original photos and videos together. ${MEMORY_MARK}`,
+        megagroup: true, // Supergroup so EVERY member can upload, not just admins!
+      })
+    );
+    const ch = res.chats.find((c) => c instanceof Api.Channel);
+    const ref = { type: 'channel', id: ch.id.toString(), hash: ch.accessHash.toString() };
+    let inviteLink = '';
+    try {
+      inviteLink = await this.getMemoryInviteLink(ref);
+    } catch {}
+    return { ref, title: ch.title, inviteLink, memberCount: 1 };
+  }
+
+  async getMemoryInviteLink(ref) {
+    const peer = this._peerDe(ref);
+    const res = await this.client.invoke(
+      new Api.messages.ExportChatInvite({
+        peer,
+        title: 'MeghSilo Memory',
+      })
+    );
+    return res?.link || '';
+  }
+
+  async joinMemoryByInvite(linkOrHash) {
+    const hash = parseInviteHash(linkOrHash);
+    if (!hash) throw new Error('Invalid Telegram invite link. Paste a t.me/+... link.');
+    let chat = null;
+    try {
+      const res = await this.client.invoke(new Api.messages.ImportChatInvite({ hash }));
+      chat = res.chats && res.chats[0];
+    } catch (e) {
+      if (e.errorMessage === 'USER_ALREADY_PARTICIPANT') {
+        const chk = await this.client.invoke(new Api.messages.CheckChatInvite({ hash }));
+        chat = chk?.chat;
+      } else {
+        throw new Error(e.errorMessage || e.message || 'Could not join group.');
+      }
+    }
+    if (!chat) throw new Error('Could not resolve group from invite link.');
+    const ref = chat instanceof Api.Channel
+      ? { type: 'channel', id: chat.id.toString(), hash: chat.accessHash ? chat.accessHash.toString() : '' }
+      : { type: 'chat', id: chat.id.toString(), hash: '' };
+    return {
+      ref,
+      title: chat.title || 'Memory Album',
+      memberCount: Number(chat.participantsCount) || 0,
+    };
+  }
+
+  async listMemoryCandidates() {
+    const mainId = this.peer && this.peer.channelId ? this.peer.channelId.toString() : null;
+    const out = [];
+    for await (const d of this.client.iterDialogs({ limit: 300 })) {
+      const ent = d.entity;
+      if (!(ent instanceof Api.Channel)) continue;
+      if (ent.id.toString() === mainId) continue;
+      let isMemory = false;
+      let memberCount = Number(ent.participantsCount) || 0;
+      if (ent.megagroup || ent.creator) {
+        try {
+          const full = await this.client.invoke(new Api.channels.GetFullChannel({ channel: ent }));
+          const about = full?.fullChat?.about || '';
+          if (about.includes(MEMORY_MARK)) isMemory = true;
+          if (full?.fullChat?.participantsCount) memberCount = Number(full.fullChat.participantsCount);
+          if (about.includes(CHANNEL_MARK) || about.includes('#teledisco-pasta')) continue;
+        } catch {}
+      }
+      out.push({
+        ref: { type: 'channel', id: ent.id.toString(), hash: ent.accessHash ? ent.accessHash.toString() : '' },
+        title: d.title || ent.title || 'Group',
+        isMemory,
+        isSupergroup: !!ent.megagroup,
+        memberCount,
+        kind: ent.megagroup ? 'group' : 'channel',
+      });
+    }
+    return out;
+  }
+
+  async listMemoryMedia(ref, { limit = 160 } = {}) {
+    const peer = this._peerDe(ref);
+    let memberCount = 0;
+    if (ref.type === 'channel') {
+      try {
+        const full = await this.client.invoke(
+          new Api.channels.GetFullChannel({
+            channel: new Api.InputChannel({ channelId: bigInt(ref.id), accessHash: bigInt(ref.hash || 0) }),
+          })
+        );
+        memberCount = Number(full?.fullChat?.participantsCount) || 0;
+      } catch {}
+    }
+    const msgs = await this.client.getMessages(peer, { limit });
+    const items = [];
+    const seen = new Set();
+    for (const msg of msgs || []) {
+      if (!msg || !msg.media || seen.has(msg.id)) continue;
+      const info = infoMidia(msg, { incluirCurtos: false });
+      if (!info) continue;
+      seen.add(msg.id);
+      const s = msg.sender;
+      const senderName = s
+        ? ([s.firstName, s.lastName].filter(Boolean).join(' ') || s.title || s.username || 'Friend')
+        : 'Friend';
+      const part = {
+        msgId: msg.id,
+        size: info.size,
+        chat: ref,
+        ...(info.thumb ? { thumb: info.thumb } : {}),
+      };
+      this._msgCache.set(`${ref.type}${ref.id || ''}:${msg.id}`, { msg, at: Date.now() });
+      items.push({
+        path: `/__memory__/${ref.id}/${info.name}`,
+        name: info.name,
+        type: 'file',
+        size: info.size,
+        mtime: (msg.date || 0) * 1000,
+        senderName,
+        msgId: msg.id,
+        mime: info.mime,
+        isMemory: true,
+        groupId: String(ref.id),
+        parts: [part],
+      });
+    }
+    return { items, memberCount };
   }
 
   async criarCanal(titulo) {
@@ -850,7 +995,7 @@ export async function validateApiKey(apiId, apiHash) {
     autoReconnect: false,
     useWSS: true,
     deviceModel: 'MeghSilo Mobile',
-    appVersion: '0.5.1',
+    appVersion: '0.6.0',
     systemVersion: 'Android',
   });
   c.setLogLevel('error');

@@ -7,7 +7,7 @@ import { IndexStore } from '../src/core/index-store.js';
 import { mesclarIndices, migrarCategorias, categoria, nomeSeguro } from '../src/core/sync.js';
 import { keyId, createVault, openVault, wrapKey, applyCTR, createEncryptor } from '../src/core/crypto-vault.js';
 import { isNewerVersion, detectAppUpdate } from '../src/core/updater.js';
-import { TelegramStorage } from '../src/core/telegram-client.js';
+import { TelegramStorage, parseInviteHash } from '../src/core/telegram-client.js';
 import { createPinRecord, verifyPin, isPathHidden } from '../src/core/security.js';
 
 const require = createRequire(import.meta.url);
@@ -165,9 +165,14 @@ assert.equal(upg.previousVersion, '0.4.4');
 assert.equal(upg.lastUpdatedAt, 3000);
 
 // Same version -> no change
-const same = detectAppUpdate({ session: 'abc', lastSeenVersion: '0.5.0' }, '0.5.0', 4000);
+const same = detectAppUpdate({ session: 'abc', lastSeenVersion: '0.5.0', lastSeenVersionCode: 14 }, '0.5.0', 4000, 14);
 assert.equal(same.changed, false);
 assert.equal(same.justUpdated, false);
+
+// Same versionName but newer Android versionCode -> still detected!
+const codeBump = detectAppUpdate({ session: 'abc', lastSeenVersion: '0.5.1', lastSeenVersionCode: 15 }, '0.5.1', 5000, 16);
+assert.equal(codeBump.changed, true);
+assert.equal(codeBump.justUpdated, true);
 console.log('   OK');
 
 console.log('6) Testing upload chunk alignment & byte-for-byte integrity...');
@@ -251,6 +256,16 @@ console.log('7) Testing App Lock PIN & Hidden Folders helpers...');
   assert.equal(isPathHidden('/Secret2', hidden), false);
   assert.equal(isPathHidden('/Work/Public', hidden), false);
   assert.equal(isPathHidden('/Secret', []), false);
+}
+console.log('   OK');
+
+console.log('8) Testing Memories invite link parsing...');
+{
+  assert.equal(parseInviteHash('https://t.me/+AbCdEfGhIj12345'), 'AbCdEfGhIj12345');
+  assert.equal(parseInviteHash('https://t.me/joinchat/ZzYyXxWw123456'), 'ZzYyXxWw123456');
+  assert.equal(parseInviteHash('RawHash_12345678'), 'RawHash_12345678');
+  assert.equal(parseInviteHash(''), null);
+  assert.equal(parseInviteHash('https://example.com/nope'), null);
 }
 console.log('   OK');
 
