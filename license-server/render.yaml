@@ -3,7 +3,7 @@ services:
     name: meghsilo-license-server
     runtime: node
     rootDir: license-server
-    buildCommand: ""
+    buildCommand: npm install --omit=dev
     startCommand: node server.js
     healthCheckPath: /api/health
     envVars:
@@ -15,6 +15,16 @@ services:
         generateValue: true
       - key: DATA_DIR
         value: /data
+      - key: DATABASE_URL
+        sync: false
+      - key: SHEET_DB_URL
+        sync: false
+      - key: SHEET_DB_SECRET
+        sync: false
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
     disk:
       name: license-data
       mountPath: /data

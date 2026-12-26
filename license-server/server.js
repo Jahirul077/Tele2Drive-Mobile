@@ -22,6 +22,15 @@ const ADMIN_MASTER_CODE_ENV = String(process.env.ADMIN_MASTER_CODE || '').trim()
 const ADMIN_TG_BOT_TOKEN = process.env.ADMIN_TG_BOT_TOKEN || '';
 const ADMIN_TG_CHAT_ID = process.env.ADMIN_TG_CHAT_ID || '';
 const TOKEN_SECRET = process.env.TOKEN_SECRET || crypto.randomBytes(32).toString('hex');
+// Permanent Cloud Storage (prevents data loss on Render Free Tier restarts/sleeps!)
+// Supports BOTH Neon/PostgreSQL (primary) AND Google Sheets (live Excel backup) simultaneously.
+const DATABASE_URL = String(process.env.DATABASE_URL || process.env.POSTGRES_URL || '').trim();
+const PG_KEY = String(process.env.PG_DB_KEY || 'meghsilo_license_db_v1').trim();
+const SHEET_DB_URL = String(process.env.SHEET_DB_URL || '').trim();
+const SHEET_DB_SECRET = String(process.env.SHEET_DB_SECRET || '').trim();
+const UPSTASH_REDIS_REST_URL = String(process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
+const UPSTASH_REDIS_REST_TOKEN = String(process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+const UPSTASH_KEY = String(process.env.UPSTASH_DB_KEY || 'meghsilo_license_db_v1').trim();
 const ADMIN_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 const USER_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -154,37 +163,463 @@ function defaultDb() {
   };
 }
 
+function normalizeDb(parsed) {
+  const base = defaultDb();
+  if (!parsed || typeof parsed !== 'object') return base;
+  return {
+    ...base,
+    ...parsed,
+    users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
+    codes: parsed.codes && typeof parsed.codes === 'object' ? parsed.codes : {},
+    orders: Array.isArray(parsed.orders) ? parsed.orders : [],
+    resets: Array.isArray(parsed.resets) ? parsed.resets : [],
+    attempts: Array.isArray(parsed.attempts) ? parsed.attempts : [],
+    settings: { ...base.settings, ...(parsed.settings || {}) },
+  };
+}
+
+function hasAnyData(d) {
+  if (!d || typeof d !== 'object') return false;
+  return Object.keys(d.users || {}).length > 0
+    || (Array.isArray(d.orders) && d.orders.length > 0)
+    || Object.keys(d.codes || {}).length > 0;
+}
+
+function mergeDbs(baseDb, incomingDb) {
+  const a = normalizeDb(baseDb);
+  const b = normalizeDb(incomingDb);
+  const ordersById = new Map();
+  for (const o of a.orders) if (o?.id) ordersById.set(o.id, o);
+  for (const o of b.orders) if (o?.id) ordersById.set(o.id, o);
+  const resetsById = new Map();
+  for (const r of a.resets) if (r?.id) resetsById.set(r.id, r);
+  for (const r of b.resets) if (r?.id) resetsById.set(r.id, r);
+  const attemptSeen = new Set();
+  const attempts = [];
+  for (const at of [...b.attempts, ...a.attempts]) {
+    const k = `${at.at}|${at.code}|${at.deviceId}|${at.reason}`;
+    if (!attemptSeen.has(k)) {
+      attemptSeen.add(k);
+      attempts.push(at);
+    }
+  }
+  attempts.sort((x, y) => String(y.at || '').localeCompare(String(x.at || '')));
+  if (attempts.length > 500) attempts.length = 500;
+  return normalizeDb({
+    settings: { ...a.settings, ...b.settings },
+    users: { ...a.users, ...b.users },
+    codes: { ...a.codes, ...b.codes },
+    orders: [...ordersById.values()],
+    resets: [...resetsById.values()],
+    attempts,
+  });
+}
+
+function writeLocalDb(data) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tmp = `${DB_PATH}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+  fs.renameSync(tmp, DB_PATH);
+}
+
 function ensureDb() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   if (!fs.existsSync(DB_PATH)) {
     const initial = defaultDb();
-    saveDb(initial);
+    writeLocalDb(initial);
     return initial;
   }
   try {
     const parsed = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
-    return {
-      ...defaultDb(),
-      ...parsed,
-      users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
-      resets: Array.isArray(parsed.resets) ? parsed.resets : [],
-      settings: { ...defaultDb().settings, ...(parsed.settings || {}) },
-    };
+    return normalizeDb(parsed);
   } catch {
     const fallback = defaultDb();
-    saveDb(fallback);
+    writeLocalDb(fallback);
     return fallback;
   }
 }
 
 let db = null;
+const HAS_PG = !!DATABASE_URL;
+const HAS_UPSTASH = !!(UPSTASH_REDIS_REST_URL && UPSTASH_REDIS_REST_TOKEN);
+const HAS_SHEET = !!SHEET_DB_URL;
+const CLOUD_CONFIGURED = HAS_PG || HAS_UPSTASH || HAS_SHEET;
+
+let pgPool = null;
+let pgSchemaReady = false;
+let cloudLoaded = !CLOUD_CONFIGURED;
+let cloudDirty = false;
+let cloudInFlight = false;
+let cloudLastSyncedAt = null;
+let cloudLastError = null;
+let cloudRetryTimer = null;
+let cloudFlushTimer = null;
+let activeFlushPromise = null;
+
+function getStorageStatus() {
+  const providers = [];
+  if (HAS_PG) providers.push('postgres');
+  if (HAS_UPSTASH) providers.push('upstash');
+  if (HAS_SHEET) providers.push('google_sheet');
+  const persistentDisk = DATA_DIR === '/data' || process.env.PERSISTENT_DISK === 'true';
+  return {
+    configured: CLOUD_CONFIGURED,
+    providers,
+    primary: providers[0] || (persistentDisk ? 'persistent_disk' : 'ephemeral_local'),
+    isPersistent: CLOUD_CONFIGURED || persistentDisk,
+    loaded: cloudLoaded,
+    lastSyncedAt: cloudLastSyncedAt,
+    lastError: cloudLastError,
+    pending: cloudDirty || cloudInFlight,
+  };
+}
+
+async function getPgPool() {
+  if (!HAS_PG) return null;
+  if (pgPool) return pgPool;
+  const mod = await import('pg');
+  const Pool = mod.Pool || mod.default?.Pool;
+  if (!Pool) throw new Error('Could not load pg.Pool — make sure Build Command runs npm install.');
+  const needsSsl = /sslmode=require|neon\.tech|supabase\.co|amazonaws\.com|render\.com|railway\.app/i.test(DATABASE_URL)
+    || process.env.PG_SSL === 'true';
+  pgPool = new Pool({
+    connectionString: DATABASE_URL,
+    ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
+    max: 3,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 15000,
+  });
+  return pgPool;
+}
+
+async function ensurePgSchema(pool) {
+  if (pgSchemaReady) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS meghsilo_store (
+      key TEXT PRIMARY KEY,
+      data JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS ms_accounts (
+      phone TEXT PRIMARY KEY,
+      name TEXT,
+      email TEXT,
+      orders_count INT DEFAULT 0,
+      active_code TEXT,
+      created_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS ms_orders (
+      id TEXT PRIMARY KEY,
+      name TEXT,
+      phone TEXT,
+      method TEXT,
+      trx_id TEXT,
+      amount NUMERIC,
+      status TEXT,
+      code TEXT,
+      created_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS ms_codes (
+      code TEXT PRIMARY KEY,
+      customer_name TEXT,
+      customer_phone TEXT,
+      status TEXT,
+      expires_at TEXT,
+      device_name TEXT,
+      platform TEXT,
+      amount_paid NUMERIC,
+      last_seen_at TEXT
+    );
+  `);
+  pgSchemaReady = true;
+}
+
+async function pgGet() {
+  const pool = await getPgPool();
+  await ensurePgSchema(pool);
+  const { rows } = await pool.query('SELECT data FROM meghsilo_store WHERE key = $1 LIMIT 1', [PG_KEY]);
+  if (!rows.length || !rows[0].data) return { empty: true, db: null };
+  const parsed = typeof rows[0].data === 'string' ? JSON.parse(rows[0].data) : rows[0].data;
+  return { empty: false, db: normalizeDb(parsed) };
+}
+
+async function pgSet(snapshot) {
+  const pool = await getPgPool();
+  await ensurePgSchema(pool);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `INSERT INTO meghsilo_store (key, data, updated_at)
+       VALUES ($1, $2::jsonb, NOW())
+       ON CONFLICT (key) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
+      [PG_KEY, JSON.stringify(snapshot)]
+    );
+
+    const orders = Array.isArray(snapshot.orders) ? snapshot.orders : [];
+    const users = Object.values(snapshot.users || {});
+    const codes = Object.values(snapshot.codes || {});
+
+    // Keep human-readable SQL tables mirrored for easy viewing in Neon / TablePlus
+    await client.query('DELETE FROM ms_accounts');
+    for (const u of users) {
+      const myOrders = orders.filter((o) => o.userPhone === u.phone || o.phone === u.phone || o.userId === u.id);
+      const approved = myOrders.find((o) => o.status === 'approved' && o.code);
+      await client.query(
+        `INSERT INTO ms_accounts (phone, name, email, orders_count, active_code, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [String(u.phone || ''), String(u.name || ''), String(u.email || ''), myOrders.length, approved?.code || null, u.createdAt || null]
+      );
+    }
+
+    await client.query('DELETE FROM ms_orders');
+    for (const o of orders) {
+      await client.query(
+        `INSERT INTO ms_orders (id, name, phone, method, trx_id, amount, status, code, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [String(o.id || ''), String(o.name || ''), String(o.phone || ''), String(o.method || ''), String(o.trxId || ''), Number(o.amount) || 0, String(o.status || ''), o.code || null, o.createdAt || null]
+      );
+    }
+
+    await client.query('DELETE FROM ms_codes');
+    for (const c of codes) {
+      const st = c.disabled ? 'disabled' : (c.deviceId ? 'active' : 'unused');
+      await client.query(
+        `INSERT INTO ms_codes (code, customer_name, customer_phone, status, expires_at, device_name, platform, amount_paid, last_seen_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [String(c.code || ''), String(c.customerName || ''), String(c.customerPhone || ''), st, c.expiresAt || null, c.deviceName || null, c.platform || null, Number(c.amountPaid) || 0, c.lastSeenAt || null]
+      );
+    }
+
+    await client.query('COMMIT');
+  } catch (e) {
+    try { await client.query('ROLLBACK'); } catch {}
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+async function fetchWithTimeout(url, opts = {}, timeoutMs = 15000) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...opts, signal: ctrl.signal });
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function upstashGet() {
+  const res = await fetchWithTimeout(`${UPSTASH_REDIS_REST_URL}/get/${encodeURIComponent(UPSTASH_KEY)}`, {
+    headers: { Authorization: `Bearer ${UPSTASH_REDIS_REST_TOKEN}` },
+  });
+  if (!res.ok) throw new Error(`Upstash GET HTTP ${res.status}`);
+  const data = await res.json();
+  if (!data || data.result === null || data.result === undefined) return { empty: true, db: null };
+  return { empty: false, db: normalizeDb(JSON.parse(data.result)) };
+}
+
+async function upstashSet(snapshot) {
+  const res = await fetchWithTimeout(`${UPSTASH_REDIS_REST_URL}/set/${encodeURIComponent(UPSTASH_KEY)}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${UPSTASH_REDIS_REST_TOKEN}`,
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify(snapshot),
+  });
+  if (!res.ok) throw new Error(`Upstash SET HTTP ${res.status}`);
+}
+
+async function sheetGet() {
+  const u = new URL(SHEET_DB_URL);
+  if (SHEET_DB_SECRET) u.searchParams.set('secret', SHEET_DB_SECRET);
+  const res = await fetchWithTimeout(u.toString(), { redirect: 'follow' }, 20000);
+  if (!res.ok) throw new Error(`Google Sheet GET HTTP ${res.status}`);
+  const text = await res.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error('Google Sheet returned non-JSON (check Web App access = Anyone).');
+  }
+  if (!data.ok) throw new Error(data.error || 'Google Sheet GET failed');
+  if (data.empty || !data.db) return { empty: true, db: null };
+  return { empty: false, db: normalizeDb(data.db) };
+}
+
+async function sheetSet(snapshot) {
+  const res = await fetchWithTimeout(SHEET_DB_URL, {
+    method: 'POST',
+    redirect: 'follow',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ secret: SHEET_DB_SECRET || undefined, db: snapshot }),
+  }, 25000);
+  if (!res.ok) throw new Error(`Google Sheet POST HTTP ${res.status}`);
+  const text = await res.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error('Google Sheet POST returned non-JSON (check Web App access = Anyone).');
+  }
+  if (!data.ok) throw new Error(data.error || 'Google Sheet POST failed');
+}
+
+async function pullFromCloud({ mergeLocal = false } = {}) {
+  if (!CLOUD_CONFIGURED) return { ok: true, skipped: true };
+  let remote = null;
+  let lastErr = null;
+  if (HAS_PG) {
+    try {
+      const r = await pgGet();
+      if (!r.empty && r.db) remote = r.db;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  if (!remote && HAS_UPSTASH) {
+    try {
+      const r = await upstashGet();
+      if (!r.empty && r.db) remote = r.db;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  if (!remote && HAS_SHEET) {
+    try {
+      const r = await sheetGet();
+      if (!r.empty && r.db) remote = r.db;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  // If primary failed outright and we had no successful read from any provider, throw
+  if (!remote && lastErr) {
+    cloudLastError = lastErr.message;
+    throw lastErr;
+  }
+  if (remote) {
+    db = mergeLocal ? mergeDbs(remote, db) : remote;
+    writeLocalDb(db);
+    cloudLoaded = true;
+    cloudLastError = null;
+    cloudLastSyncedAt = new Date().toISOString();
+    return { ok: true, empty: false, users: Object.keys(db.users).length, orders: db.orders.length, codes: Object.keys(db.codes).length };
+  }
+  // Cloud connected and genuinely empty (brand-new sheet/Redis): safe to mark loaded!
+  cloudLoaded = true;
+  cloudLastError = null;
+  if (hasAnyData(db)) {
+    cloudDirty = true;
+    scheduleCloudFlush(100);
+  }
+  return { ok: true, empty: true, users: Object.keys(db.users).length, orders: db.orders.length, codes: Object.keys(db.codes).length };
+}
+
+async function loadCloudDbWithRetry(attempts = 3) {
+  if (!CLOUD_CONFIGURED) return;
+  for (let i = 1; i <= attempts; i++) {
+    try {
+      const r = await pullFromCloud({ mergeLocal: hasAnyData(db) });
+      console.log(`Cloud DB loaded (${getStorageStatus().providers.join(' + ')}): ${r.users} accounts, ${r.orders} orders, ${r.codes} codes`);
+      return;
+    } catch (err) {
+      console.error(`Cloud DB load attempt ${i}/${attempts} failed: ${err.message}`);
+      if (i < attempts) await new Promise((r) => setTimeout(r, 1500 * i));
+    }
+  }
+  // Keep retrying in background without ever overwriting cloud with empty state
+  clearInterval(cloudRetryTimer);
+  cloudRetryTimer = setInterval(async () => {
+    if (cloudLoaded) { clearInterval(cloudRetryTimer); cloudRetryTimer = null; return; }
+    try {
+      await pullFromCloud({ mergeLocal: true });
+      clearInterval(cloudRetryTimer);
+      cloudRetryTimer = null;
+      if (cloudDirty) await flushCloudDbNow();
+    } catch {}
+  }, 20000);
+  cloudRetryTimer.unref?.();
+}
+
+function scheduleCloudFlush(delayMs = 200) {
+  if (!CLOUD_CONFIGURED) return;
+  cloudDirty = true;
+  if (cloudFlushTimer) clearTimeout(cloudFlushTimer);
+  cloudFlushTimer = setTimeout(() => {
+    cloudFlushTimer = null;
+    flushCloudDbNow().catch(() => {});
+  }, delayMs);
+}
+
+function flushCloudDbNow() {
+  if (!CLOUD_CONFIGURED) return Promise.resolve({ ok: true, skipped: true });
+  if (cloudFlushTimer) {
+    clearTimeout(cloudFlushTimer);
+    cloudFlushTimer = null;
+  }
+  if (activeFlushPromise) {
+    cloudDirty = true;
+    return activeFlushPromise;
+  }
+  activeFlushPromise = (async () => {
+    cloudInFlight = true;
+    try {
+      // Safety: NEVER push an empty snapshot over an unread cloud DB!
+      if (!cloudLoaded) {
+        await pullFromCloud({ mergeLocal: true });
+      }
+      do {
+        cloudDirty = false;
+        const snapshot = JSON.parse(JSON.stringify(db));
+        const errs = [];
+        let okCount = 0;
+        if (HAS_PG) {
+          try { await pgSet(snapshot); okCount++; } catch (e) { errs.push(`Postgres: ${e.message}`); }
+        }
+        if (HAS_UPSTASH) {
+          try { await upstashSet(snapshot); okCount++; } catch (e) { errs.push(`Upstash: ${e.message}`); }
+        }
+        if (HAS_SHEET) {
+          try { await sheetSet(snapshot); okCount++; } catch (e) { errs.push(`Sheet: ${e.message}`); }
+        }
+        if (errs.length) {
+          cloudLastError = errs.join(' | ');
+          if (okCount === 0) {
+            cloudDirty = true;
+            throw new Error(cloudLastError);
+          }
+        } else {
+          cloudLastError = null;
+        }
+        cloudLastSyncedAt = new Date().toISOString();
+      } while (cloudDirty);
+      return { ok: true, syncedAt: cloudLastSyncedAt };
+    } catch (e) {
+      cloudLastError = e.message;
+      // Retry failed cloud write automatically in 15s
+      if (!cloudFlushTimer) {
+        cloudFlushTimer = setTimeout(() => {
+          cloudFlushTimer = null;
+          flushCloudDbNow().catch(() => {});
+        }, 15000);
+        cloudFlushTimer.unref?.();
+      }
+      return { ok: false, error: e.message };
+    } finally {
+      cloudInFlight = false;
+      activeFlushPromise = null;
+    }
+  })();
+  return activeFlushPromise;
+}
 
 function saveDb(next = db) {
   db = next;
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = `${DB_PATH}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(db, null, 2), 'utf8');
-  fs.renameSync(tmp, DB_PATH);
+  writeLocalDb(db);
+  if (CLOUD_CONFIGURED) scheduleCloudFlush(150);
 }
 
 db = ensureDb();
@@ -633,6 +1068,7 @@ function buildOverview() {
   };
   return {
     stats,
+    storage: getStorageStatus(),
     settings: { ...db.settings, adminCode: getAdminMasterCode() },
     accounts,
     resets: (db.resets || []).slice().sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))),
@@ -667,7 +1103,7 @@ const server = http.createServer(async (req, res) => {
 
     // ---------- Public API ----------
     if (req.method === 'GET' && pathname === '/api/health') {
-      return sendJson(res, 200, { ok: true, time: new Date().toISOString() });
+      return sendJson(res, 200, { ok: true, time: new Date().toISOString(), storage: getStorageStatus() });
     }
     if (req.method === 'GET' && pathname === '/api/config') {
       // Never expose APK / PWA download URLs or admin routes publicly before payment approval!
@@ -1115,6 +1551,56 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, settings: db.settings });
       }
 
+      if (req.method === 'POST' && pathname === '/api/admin/storage/sync') {
+        if (!CLOUD_CONFIGURED) {
+          return sendJson(res, 400, { error: 'Cloud DB is not configured yet. Add SHEET_DB_URL (or UPSTASH_REDIS_REST_URL + TOKEN) in Render Environment.' });
+        }
+        const result = await flushCloudDbNow();
+        if (!result.ok) return sendJson(res, 502, { error: result.error || 'Cloud sync failed', storage: getStorageStatus() });
+        return sendJson(res, 200, { ok: true, storage: getStorageStatus() });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/admin/storage/pull') {
+        if (!CLOUD_CONFIGURED) {
+          return sendJson(res, 400, { error: 'Cloud DB is not configured yet.' });
+        }
+        const result = await pullFromCloud({ mergeLocal: false });
+        return sendJson(res, 200, { ok: true, ...result, storage: getStorageStatus() });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/admin/backup') {
+        const fname = `meghsilo-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Disposition': `attachment; filename="${fname}"`,
+          'Cache-Control': 'no-store',
+        });
+        res.end(JSON.stringify(db, null, 2));
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/admin/restore') {
+        const body = await readJsonBody(req);
+        if (!body?.db || typeof body.db !== 'object') {
+          return sendJson(res, 400, { error: 'Invalid backup JSON (missing db object).' });
+        }
+        db = body.mode === 'replace' ? normalizeDb(body.db) : mergeDbs(db, body.db);
+        writeLocalDb(db);
+        let cloud = { skipped: true };
+        if (CLOUD_CONFIGURED) {
+          cloudLoaded = true;
+          cloud = await flushCloudDbNow();
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          users: Object.keys(db.users).length,
+          orders: db.orders.length,
+          codes: Object.keys(db.codes).length,
+          cloud,
+          storage: getStorageStatus(),
+        });
+      }
+
       return sendJson(res, 404, { error: 'Admin endpoint not found.' });
     }
 
@@ -1126,11 +1612,32 @@ const server = http.createServer(async (req, res) => {
 
 // Only auto-start when executed directly (allows unit testing via import if needed)
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  server.listen(PORT, () => {
-    console.log(`MeghSilo License Server running on http://localhost:${PORT}`);
-    console.log(`  Public Website:  http://localhost:${PORT}/`);
-    console.log(`  Admin Dashboard: http://localhost:${PORT}/admin`);
-  });
+  (async () => {
+    if (CLOUD_CONFIGURED) {
+      console.log(`Connecting to permanent Cloud DB (${getStorageStatus().providers.join(' + ')})...`);
+      await loadCloudDbWithRetry(3);
+    } else {
+      console.warn('WARNING: No Cloud DB configured! On Render Free Tier, data/db.json resets on sleep/restart. Set SHEET_DB_URL (Google Sheets) or UPSTASH_REDIS_REST_URL + TOKEN.');
+    }
+    server.listen(PORT, () => {
+      console.log(`MeghSilo License Server running on http://localhost:${PORT}`);
+      console.log(`  Public Website:  http://localhost:${PORT}/`);
+      console.log(`  Admin Dashboard: http://localhost:${PORT}/admin`);
+    });
+  })();
+
+  const gracefulShutdown = async (sig) => {
+    console.log(`Received ${sig}, flushing Cloud DB before exit...`);
+    if (CLOUD_CONFIGURED && (cloudDirty || cloudInFlight || cloudFlushTimer)) {
+      try { await Promise.race([flushCloudDbNow(), new Promise((r) => setTimeout(r, 8000))]); } catch {}
+    }
+    if (pgPool) {
+      try { await pgPool.end(); } catch {}
+    }
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 }
 
 export { server, db, generateCode, normalizeCode, verifyAdminPassword, codePublicStatus };

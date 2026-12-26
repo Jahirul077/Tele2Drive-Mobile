@@ -36,6 +36,7 @@
 
     <!-- Dashboard -->
     <div id="dashView" class="hidden">
+      <div id="storageAlert" class="hidden" style="margin-bottom:12px"></div>
       <div id="liveOrderAlert" class="notice ok hidden" style="margin-bottom:12px"></div>
       <div class="stats" id="statsGrid"></div>
 
@@ -190,26 +191,43 @@
       </div>
 
       <!-- Settings Tab -->
-      <div id="tab-settings" class="card hidden">
-        <h3>Website & Payment Settings</h3>
-        <form id="settingsForm" class="stack" style="max-width:540px">
-          <div class="row">
-            <label class="field grow">Price (BDT) <input id="setPriceBdt" type="number" /></label>
-            <label class="field grow">Price Label <input id="setPriceLabel" /></label>
-            <label class="field grow">Default Days <input id="setDays" type="number" /></label>
+      <div id="tab-settings" class="stack hidden">
+        <div class="card">
+          <h3>Permanent Storage &amp; Backup (PostgreSQL + Google Sheets)</h3>
+          <div id="storageStatusBox" class="notice info" style="margin-bottom:10px">Checking storage...</div>
+          <div class="row wrap">
+            <button class="btn small primary" id="btnCloudSync" type="button">Sync to Cloud Now</button>
+            <button class="btn small secondary" id="btnCloudPull" type="button">Pull from Cloud</button>
+            <button class="btn small secondary" id="btnBackupJson" type="button">Download Backup (.json)</button>
+            <label class="btn small secondary" style="cursor:pointer">
+              Restore Backup (.json)
+              <input id="inpRestoreJson" type="file" accept=".json,application/json" style="display:none" />
+            </label>
           </div>
-          <label class="field">bKash Number <input id="setBkash" /></label>
-          <label class="field">Nagad Number <input id="setNagad" /></label>
-          <label class="field">Rocket Number (optional) <input id="setRocket" /></label>
-          <label class="field">Support Link (Telegram/WhatsApp) <input id="setSupport" /></label>
-          <label class="field">APK Download URL <input id="setApk" /></label>
-          <label class="field">iPhone Web App URL <input id="setPwa" /></label>
-          <label class="field">Admin Master Activation Code (private, never expires)
-            <input id="setAdminCode" class="mono" placeholder="e.g. MS-ADM-XXXX-XXXX" autocomplete="off" />
-          </label>
-          <button class="btn primary" type="submit">Save Settings</button>
-        </form>
-        <div id="settingsMsg" style="margin-top:10px"></div>
+          <div id="storageActionMsg" style="margin-top:10px"></div>
+        </div>
+
+        <div class="card">
+          <h3>Website & Payment Settings</h3>
+          <form id="settingsForm" class="stack" style="max-width:540px">
+            <div class="row">
+              <label class="field grow">Price (BDT) <input id="setPriceBdt" type="number" /></label>
+              <label class="field grow">Price Label <input id="setPriceLabel" /></label>
+              <label class="field grow">Default Days <input id="setDays" type="number" /></label>
+            </div>
+            <label class="field">bKash Number <input id="setBkash" /></label>
+            <label class="field">Nagad Number <input id="setNagad" /></label>
+            <label class="field">Rocket Number (optional) <input id="setRocket" /></label>
+            <label class="field">Support Link (Telegram/WhatsApp) <input id="setSupport" /></label>
+            <label class="field">APK Download URL <input id="setApk" /></label>
+            <label class="field">iPhone Web App URL <input id="setPwa" /></label>
+            <label class="field">Admin Master Activation Code (private, never expires)
+              <input id="setAdminCode" class="mono" placeholder="e.g. MS-ADM-XXXX-XXXX" autocomplete="off" />
+            </label>
+            <button class="btn primary" type="submit">Save Settings</button>
+          </form>
+          <div id="settingsMsg" style="margin-top:10px"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -329,6 +347,34 @@
       const resetPending = (overview?.accounts || []).filter((u) => u.hasResetPending).length;
       const ab = document.getElementById('tabBtnAccounts');
       if (ab) ab.textContent = resetPending ? `Accounts (${resetPending} Reset)` : 'Accounts';
+      const stg = overview.storage || {};
+      const alertEl = document.getElementById('storageAlert');
+      const boxEl = document.getElementById('storageStatusBox');
+      if (alertEl) {
+        if (!stg.isPersistent) {
+          alertEl.className = 'notice err';
+          alertEl.innerHTML = `<b>⚠ Temporary Storage Active!</b> On Render Free Tier, accounts/orders wipe when the server sleeps or restarts. Set <code>DATABASE_URL</code> (Neon Postgres) and/or <code>SHEET_DB_URL</code> (Google Sheet) in Render Environment to save everything permanently forever.`;
+        } else if (stg.lastError) {
+          alertEl.className = 'notice err';
+          alertEl.innerHTML = `<b>⚠ Cloud Sync Warning:</b> ${esc(stg.lastError)}`;
+        } else {
+          alertEl.className = 'hidden';
+          alertEl.innerHTML = '';
+        }
+      }
+      if (boxEl) {
+        if (stg.configured) {
+          const names = (stg.providers || []).map((p) => p === 'postgres' ? 'PostgreSQL (Neon)' : p === 'google_sheet' ? 'Google Sheets' : p === 'upstash' ? 'Upstash Redis' : p).join(' + ');
+          boxEl.className = stg.lastError ? 'notice err' : 'notice ok';
+          boxEl.innerHTML = `<b>Connected: ${esc(names)}</b> · Last synced: ${fmt(stg.lastSyncedAt)}${stg.pending ? ' · <i>Syncing...</i>' : ''}${stg.lastError ? `<br/>Error: ${esc(stg.lastError)}` : ''}`;
+        } else if (stg.primary === 'persistent_disk') {
+          boxEl.className = 'notice ok';
+          boxEl.innerHTML = `<b>Persistent Disk Active</b> (/data)`;
+        } else {
+          boxEl.className = 'notice err';
+          boxEl.innerHTML = `<b>Not connected to Cloud DB!</b> Currently using temporary local disk (<code>data/db.json</code>), which gets wiped on Render Free Tier sleep/restart. Add <code>DATABASE_URL</code> (Neon Postgres) and/or <code>SHEET_DB_URL</code> (Google Sheet) in Render Environment.`;
+        }
+      }
       renderCodes();
       renderOrders();
       renderAccounts();
@@ -700,6 +746,61 @@
         await loadOverview();
       } catch (e2) {
         msg.innerHTML = `<div class="notice err">${esc(e2.message)}</div>`;
+      }
+    });
+
+    document.getElementById('btnCloudSync').addEventListener('click', async () => {
+      const m = document.getElementById('storageActionMsg');
+      try {
+        m.innerHTML = `<div class="notice info">Syncing to cloud...</div>`;
+        await api('/api/admin/storage/sync', { method: 'POST' });
+        m.innerHTML = `<div class="notice ok">Synced to cloud successfully!</div>`;
+        await loadOverview();
+      } catch (e) {
+        m.innerHTML = `<div class="notice err">${esc(e.message)}</div>`;
+      }
+    });
+    document.getElementById('btnCloudPull').addEventListener('click', async () => {
+      const m = document.getElementById('storageActionMsg');
+      try {
+        m.innerHTML = `<div class="notice info">Pulling from cloud...</div>`;
+        const r = await api('/api/admin/storage/pull', { method: 'POST' });
+        m.innerHTML = `<div class="notice ok">Pulled ${r.users || 0} account(s), ${r.orders || 0} order(s), ${r.codes || 0} code(s).</div>`;
+        await loadOverview();
+      } catch (e) {
+        m.innerHTML = `<div class="notice err">${esc(e.message)}</div>`;
+      }
+    });
+    document.getElementById('btnBackupJson').addEventListener('click', async () => {
+      const m = document.getElementById('storageActionMsg');
+      try {
+        const res = await fetch('/api/admin/backup', { headers: { Authorization: 'Bearer ' + token } });
+        if (!res.ok) throw new Error('Backup download failed');
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `meghsilo-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        m.innerHTML = `<div class="notice ok">Full JSON backup downloaded.</div>`;
+      } catch (e) {
+        m.innerHTML = `<div class="notice err">${esc(e.message)}</div>`;
+      }
+    });
+    document.getElementById('inpRestoreJson').addEventListener('change', async (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      if (!file) return;
+      const m = document.getElementById('storageActionMsg');
+      try {
+        const parsed = JSON.parse(await file.text());
+        if (!confirm('Merge this backup into current data? (Existing accounts/orders will be kept.)')) return;
+        const r = await api('/api/admin/restore', { method: 'POST', body: JSON.stringify({ db: parsed, mode: 'merge' }) });
+        m.innerHTML = `<div class="notice ok">Restored! Total: ${r.users} account(s), ${r.orders} order(s), ${r.codes} code(s).</div>`;
+        await loadOverview();
+      } catch (e) {
+        m.innerHTML = `<div class="notice err">${esc(e.message)}</div>`;
       }
     });
 

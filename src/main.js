@@ -1,3 +1,4 @@
+import './shims/silence-gramjs-alert.js';
 import './ui/styles.css';
 import { Capacitor } from '@capacitor/core';
 import { startApp } from './ui/app.js';
