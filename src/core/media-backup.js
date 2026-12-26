@@ -1,6 +1,6 @@
-// Lightweight Auto Sync (Option 2): scans selected Android MediaStore albums
-// when the app opens (or manually triggered) and uploads new photos/videos to MeghSilo.
-// Zero background service — battery friendly!
+// Auto Sync Manager: scans selected Android MediaStore albums and uploads new
+// photos/videos to MeghSilo. Optional Background Sync keeps an Android Foreground
+// Service running while large batches upload after leaving the app.
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { norm } from './index-store.js';
 import { nomeSeguro } from './sync.js';
@@ -10,6 +10,7 @@ const MediaBackup = registerPlugin('MediaBackup');
 
 const DEFAULT_SETTINGS = {
   enabled: false,
+  backgroundSync: false,
   wifiOnly: true,
   includeVideos: false,
   destFolder: '/Mobile Photos',
@@ -46,6 +47,7 @@ export class MediaBackupManager {
     this.permissionGranted = false;
     this.partialOnly = false;
     this.lastStatus = '';
+    this._bgActive = false;
   }
 
   get settings() {
@@ -60,6 +62,7 @@ export class MediaBackupManager {
     return {
       available: isNativeMediaAvailable(),
       enabled: !!s.enabled,
+      backgroundSync: !!s.backgroundSync,
       wifiOnly: s.wifiOnly !== false,
       includeVideos: !!s.includeVideos,
       destFolder: s.destFolder || '/Mobile Photos',
@@ -108,8 +111,47 @@ export class MediaBackupManager {
         clearTimeout(this._autoTimer);
       }
     }
+    if (patch && patch.backgroundSync === false) {
+      await this._stopBgService();
+    } else if (patch && patch.backgroundSync === true && this.running && !this._bgActive) {
+      const done = this.progress?.done || 0;
+      const total = this.progress?.total || 0;
+      await this._startBgService('MeghSilo Background Sync', total ? `Uploading ${done}/${total}...` : 'Syncing photos & videos...', done, total);
+    }
     await this.e._saveConfig();
     this.e._emit();
+  }
+
+  async requestNotificationPermission() {
+    if (!isNativeMediaAvailable()) return { granted: false };
+    try {
+      return await MediaBackup.requestNotificationPermission();
+    } catch {
+      return { granted: false };
+    }
+  }
+
+  async _startBgService(title, text, done = 0, total = 0) {
+    if (!isNativeMediaAvailable() || !this.settings.backgroundSync) return;
+    try {
+      const r = await MediaBackup.startBackgroundService({ title, text, done, total });
+      this._bgActive = !!r?.started;
+    } catch {
+      this._bgActive = false;
+    }
+  }
+
+  _updateBgService(title, text, done = 0, total = 0) {
+    if (!isNativeMediaAvailable() || !this._bgActive) return;
+    MediaBackup.updateBackgroundService({ title, text, done, total }).catch(() => {});
+  }
+
+  async _stopBgService() {
+    if (!isNativeMediaAvailable() || !this._bgActive) return;
+    this._bgActive = false;
+    try {
+      await MediaBackup.stopBackgroundService();
+    } catch {}
   }
 
   async requestPermission() {
@@ -244,6 +286,14 @@ export class MediaBackupManager {
       this.progress = { done: 0, total: queue.length, currentName: '', uploaded: 0, failed: 0, skipped };
       this.e.log(`Photos backup: ${queue.length} new item(s) to upload.`);
       this.e._emit();
+      if (s.backgroundSync) {
+        await this._startBgService(
+          'MeghSilo Background Sync',
+          `Preparing ${queue.length} item(s)...`,
+          0,
+          queue.length
+        );
+      }
 
       const baseDir = norm(s.destFolder || '/Mobile Photos');
       this.e.index.mkdirp(baseDir, true);
@@ -263,6 +313,14 @@ export class MediaBackupManager {
         this.progress.currentName = item.name;
         this.progress.done = i;
         this.e._emit();
+        if (this._bgActive) {
+          this._updateBgService(
+            `MeghSilo Sync (${i + 1}/${queue.length})`,
+            item.name,
+            i,
+            queue.length
+          );
+        }
 
         const albumName = nomeSeguro(item.album, 'Album');
         const month = monthFolder(item.dateModified);
@@ -344,6 +402,7 @@ export class MediaBackupManager {
       this.e.log(this.lastStatus);
       return uploaded;
     } finally {
+      await this._stopBgService();
       this.running = false;
       this.cancelled = false;
       this.forceReupload = false;

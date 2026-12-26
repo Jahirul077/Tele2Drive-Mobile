@@ -4,6 +4,7 @@ import android.Manifest;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.ConnectivityManager;
@@ -49,7 +50,8 @@ import java.util.concurrent.Executors;
     permissions = {
         @Permission(alias = "images", strings = { Manifest.permission.READ_MEDIA_IMAGES }),
         @Permission(alias = "videos", strings = { Manifest.permission.READ_MEDIA_VIDEO }),
-        @Permission(alias = "storage", strings = { Manifest.permission.READ_EXTERNAL_STORAGE })
+        @Permission(alias = "storage", strings = { Manifest.permission.READ_EXTERNAL_STORAGE }),
+        @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS })
     }
 )
 public class MediaBackupPlugin extends Plugin {
@@ -479,5 +481,84 @@ public class MediaBackupPlugin extends Plugin {
                 call.reject("Could not read local media: " + e.getMessage());
             }
         });
+    }
+
+    @PluginMethod
+    public void requestNotificationPermission(PluginCall call) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            JSObject ret = new JSObject();
+            ret.put("granted", true);
+            call.resolve(ret);
+            return;
+        }
+        if (ContextCompat.checkSelfPermission(getContext(), Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            JSObject ret = new JSObject();
+            ret.put("granted", true);
+            call.resolve(ret);
+            return;
+        }
+        requestPermissionForAlias("notifications", call, "notificationPermissionCallback");
+    }
+
+    @PermissionCallback
+    private void notificationPermissionCallback(PluginCall call) {
+        boolean granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(getContext(), Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+        JSObject ret = new JSObject();
+        ret.put("granted", granted);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void startBackgroundService(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            Intent intent = new Intent(ctx, BackupService.class);
+            intent.setAction(BackupService.ACTION_START);
+            intent.putExtra("title", call.getString("title", "MeghSilo Background Sync"));
+            intent.putExtra("text", call.getString("text", "Syncing photos & videos..."));
+            intent.putExtra("done", call.getInt("done", 0));
+            intent.putExtra("total", call.getInt("total", 0));
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ctx.startForegroundService(intent);
+            } else {
+                ctx.startService(intent);
+            }
+            JSObject ret = new JSObject();
+            ret.put("started", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Could not start background sync: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void updateBackgroundService(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            Intent intent = new Intent(ctx, BackupService.class);
+            intent.setAction(BackupService.ACTION_UPDATE);
+            intent.putExtra("title", call.getString("title", "MeghSilo Background Sync"));
+            intent.putExtra("text", call.getString("text", "Syncing..."));
+            intent.putExtra("done", call.getInt("done", 0));
+            intent.putExtra("total", call.getInt("total", 0));
+            ctx.startService(intent);
+            call.resolve();
+        } catch (Exception e) {
+            call.resolve();
+        }
+    }
+
+    @PluginMethod
+    public void stopBackgroundService(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            Intent intent = new Intent(ctx, BackupService.class);
+            intent.setAction(BackupService.ACTION_STOP);
+            ctx.startService(intent);
+            call.resolve();
+        } catch (Exception e) {
+            call.resolve();
+        }
     }
 }

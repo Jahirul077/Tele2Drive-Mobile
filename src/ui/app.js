@@ -676,6 +676,10 @@ function renderPhotosBackupCard() {
           <input type="checkbox" id="chkBackupEnabled" ${mb.enabled ? 'checked' : ''} />
         </label>
         <label class="switch-row">
+          <div><b>Background Sync</b><small>Keeps uploading after you leave the app (uses extra battery)</small></div>
+          <input type="checkbox" id="chkBgSync" ${mb.backgroundSync ? 'checked' : ''} />
+        </label>
+        <label class="switch-row">
           <div><b>Wi-Fi Only</b><small>Avoid using mobile data</small></div>
           <input type="checkbox" id="chkBackupWifi" ${mb.wifiOnly ? 'checked' : ''} />
         </label>
@@ -850,7 +854,7 @@ function renderSettingsTab() {
           ? `<div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.7.4')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.7.5')}</small>
       </div>
       <p>
         ${
@@ -875,6 +879,22 @@ function renderSettingsTab() {
     </div>`
           : ''
     }
+
+    <div class="card">
+      <div class="row">
+        <h2 class="grow">Background Sync</h2>
+        ${state.mediaBackup?.backgroundSync ? `<small class="amber" style="font-weight:600">On</small>` : ''}
+      </div>
+      <p>Keep uploading large photo/video batches (400–500+ files) even after minimizing or leaving MeghSilo.</p>
+      ${
+        state.mediaBackup?.available
+          ? `<label class="switch-row">
+               <div><b>Run sync in background</b><small>Uses extra battery & data while syncing</small></div>
+               <input type="checkbox" id="chkBgSyncSettings" ${state.mediaBackup?.backgroundSync ? 'checked' : ''} />
+             </label>`
+          : `<div class="notice info">Background sync runs on the Android app.</div>`
+      }
+    </div>
 
     <div class="card">
       <h2>Appearance</h2>
@@ -1005,7 +1025,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>About MeghSilo</h2>
-      <p>Version 0.7.4${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
+      <p>Version 0.7.5${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }
@@ -1221,6 +1241,24 @@ function renderModal() {
           <div class="row" style="margin-top:6px">
             <button class="btn secondary grow" id="btnAlbumsCancel" type="button">Cancel</button>
             <button class="btn primary grow" id="btnAlbumsSaveOk" type="button">${icons.check} OK — Save</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (modal.kind === 'bg-confirm') {
+    return `
+      <div class="overlay center" id="modalOverlay">
+        <div class="sheet">
+          <div class="sheet-title">Enable Background Sync?</div>
+          <div class="sheet-sub" style="line-height:1.5">
+            When turned on, MeghSilo will keep uploading your checked folders even if you minimize or leave the app — great for <b>400–500+ photos</b>.<br/><br/>
+            <span class="amber"><b>Battery Notice:</b> Keeping sync active in the background may use extra battery and data while uploads are running.</span> An ongoing notification will show progress and stops automatically when done.
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button class="btn secondary grow" id="btnModalCancel" type="button">Cancel</button>
+            <button class="btn primary grow" id="btnConfirmBgOn" type="button">Turn On</button>
           </div>
         </div>
       </div>
@@ -1525,10 +1563,10 @@ function computeContentSig() {
   }
   if (activeTab === 'sync') {
     const mb = s.mediaBackup || {};
-    return `${base}|${s.sync?.running}|${s.sync?.lastSync}|${s.sync?.lastCheck}|${s.sync?.progress?.added || 0}|${s.sync?.selectedChats}|${(s.sync?.folders || []).length}|${isEditingAlbums}|${[...draftAlbumIds].join(',')}|${mb.running}|${mb.enabled}|${mb.wifiOnly}|${mb.includeVideos}|${mb.backedUpCount}|${(mb.albumIds || []).join(',')}|${(mb.albums || []).length}|${mb.progress?.done || 0}|${mb.progress?.total || 0}|${mb.progress?.currentName || ''}|${mb.lastStatus || ''}|${cachedChats ? cachedChats.length : -1}`;
+    return `${base}|${s.sync?.running}|${s.sync?.lastSync}|${s.sync?.lastCheck}|${s.sync?.progress?.added || 0}|${s.sync?.selectedChats}|${(s.sync?.folders || []).length}|${isEditingAlbums}|${[...draftAlbumIds].join(',')}|${mb.running}|${mb.enabled}|${mb.backgroundSync}|${mb.wifiOnly}|${mb.includeVideos}|${mb.backedUpCount}|${(mb.albumIds || []).join(',')}|${(mb.albums || []).length}|${mb.progress?.done || 0}|${mb.progress?.total || 0}|${mb.progress?.currentName || ''}|${mb.lastStatus || ''}|${cachedChats ? cachedChats.length : -1}`;
   }
   // settings
-  return `${base}|${themeMode}|${s.security?.appLockEnabled}|${s.security?.hiddenUnlocked}|${(s.security?.hiddenFolders || []).length}|${s.user?.name || ''}|${s.channel?.title || ''}|${s.stats?.bytes || 0}|${s.cache?.bytes || 0}|${s.cache?.count || 0}|${s.crypto?.enabled}|${s.crypto?.unlocked}|${s.crypto?.exists}|${s.updater?.checking}|${s.updater?.lastCheck}|${s.updater?.available?.tag || ''}|${(s.log || []).length}`;
+  return `${base}|${themeMode}|${s.mediaBackup?.backgroundSync}|${s.security?.appLockEnabled}|${s.security?.hiddenUnlocked}|${(s.security?.hiddenFolders || []).length}|${s.user?.name || ''}|${s.channel?.title || ''}|${s.stats?.bytes || 0}|${s.cache?.bytes || 0}|${s.cache?.count || 0}|${s.crypto?.enabled}|${s.crypto?.unlocked}|${s.crypto?.exists}|${s.updater?.checking}|${s.updater?.lastCheck}|${s.updater?.available?.tag || ''}|${(s.log || []).length}`;
 }
 
 function computeRenderSig() {
@@ -2032,6 +2070,20 @@ function bindEvents({ contentOnly = false, modalOnly = false } = {}) {
       toast(err.message, true);
     }
   });
+  const handleBgToggle = async (e) => {
+    const wantsOn = e.target.checked;
+    if (!wantsOn) {
+      await engine.mediaBackup.updateSettings({ backgroundSync: false });
+      toast('Background Sync turned off (battery saver).');
+      return;
+    }
+    // Revert visually until user confirms the battery warning popup
+    e.target.checked = false;
+    modal = { kind: 'bg-confirm' };
+    render();
+  };
+  on('chkBgSync', 'change', handleBgToggle);
+  on('chkBgSyncSettings', 'change', handleBgToggle);
   on('chkBackupWifi', 'change', (e) => engine.mediaBackup.updateSettings({ wifiOnly: e.target.checked }));
   on('chkBackupVideos', 'change', async (e) => {
     await engine.mediaBackup.updateSettings({ includeVideos: e.target.checked });
@@ -2586,6 +2638,13 @@ function bindEvents({ contentOnly = false, modalOnly = false } = {}) {
     document.querySelectorAll('[data-draft-album]').forEach((cb) => { cb.checked = false; });
     updateDraftCount();
   });
+  on('btnConfirmBgOn', 'click', async () => {
+    closeModal();
+    await engine.mediaBackup.requestNotificationPermission().catch(() => {});
+    await engine.mediaBackup.updateSettings({ backgroundSync: true });
+    toast('Background Sync enabled! Uploads continue when minimized.');
+  });
+
   on('btnAlbumsCancel', 'click', closeModal);
   on('btnAlbumsSaveOk', 'click', async () => {
     const albums = modal?.albums || [];
@@ -2671,7 +2730,10 @@ export async function startApp() {
     },
     () => {
       pausedAt = Date.now();
-      engine.license.stopStream();
+      // Keep stream alive only if background sync is actively uploading
+      if (!(engine.mediaBackup.settings.backgroundSync && engine.mediaBackup.running)) {
+        engine.license.stopStream();
+      }
     }
   );
   render();
