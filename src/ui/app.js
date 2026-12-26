@@ -776,33 +776,6 @@ function renderSyncTab() {
           : '<p class="muted">No folder channels linked yet.</p>'
       }
     </div>
-
-    <div class="card">
-      <div class="row">
-        <h2 class="grow">Import Telegram Chats</h2>
-        <button class="btn small secondary" id="btnLoadChats">${cachedChats ? 'Refresh' : 'Load Chats'}</button>
-      </div>
-      <p>Selected chats appear under <code>/Telegram/&lt;chat&gt;/</code> organized by type. ${sy.selectedChats ? `(${sy.selectedChats} selected)` : ''}</p>
-      ${
-        cachedChats
-          ? `<div id="chatPickerList">
-               ${cachedChats
-                 .map(
-                   (c) => `
-                 <label class="check-row">
-                   <input type="checkbox" data-chat-key="${esc(c.key)}" ${c.on ? 'checked' : ''} />
-                   <div class="check-meta">
-                     <b>${esc(c.title)}</b>
-                     <small>${esc(c.kind === 'salvas' ? 'Saved Messages' : c.kind === 'canal' ? 'Channel' : 'Group')}${c.synced ? ' · synced' : ''}</small>
-                   </div>
-                 </label>`
-                 )
-                 .join('')}
-             </div>
-             <button class="btn primary full" id="btnSaveChats">Save Chat Selection</button>`
-          : ''
-      }
-    </div>
   </div>`;
 }
 
@@ -874,7 +847,7 @@ function renderSettingsTab() {
           ? `<div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.7.1')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.7.2')}</small>
       </div>
       <p>
         ${
@@ -957,7 +930,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>Account</h2>
-      <p><b>${esc(u.name || 'Telegram User')}</b>${u.username ? ` (@${esc(u.username)})` : ''}<br/>Phone: ${esc(u.phone || '-')}<br/>Storage Channel: <b>${esc(displayChannelTitle(state.channel?.title))}</b></p>
+      <p><b>Connected Account</b>${u.username ? ` (@${esc(u.username)})` : ''}<br/>Phone: ${esc(u.phone || '-')}<br/>Storage Channel: <b>${esc(displayChannelTitle(state.channel?.title))}</b></p>
       <div class="row wrap">
         <button class="btn secondary grow" id="btnOpenKey">${state.apiSource === 'builtin' ? 'Custom API Key' : `API Key (${esc(state.apiId || '')})`}</button>
         <button class="btn danger" id="btnLogout">${icons.logout} Sign Out</button>
@@ -1028,13 +1001,8 @@ function renderSettingsTab() {
     </div>
 
     <div class="card">
-      <h2>Activity Log</h2>
-      <pre class="log-box">${esc((state.log || []).slice().reverse().join('\n') || 'No events yet.')}</pre>
-    </div>
-
-    <div class="card">
       <h2>About MeghSilo</h2>
-      <p>Version 0.7.1${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
+      <p>Version 0.7.2${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }
@@ -1271,9 +1239,7 @@ function getHeaderInfo() {
     ? `${state.memories?.memberCount ? `${state.memories.memberCount} members · ` : ''}Private Memory Album`
     : state.connecting
       ? (state.offline ? `Offline · cached files${ver}` : `Connecting...${ver}`)
-      : state.user?.name
-        ? `${state.user.name} · ${displayChannelTitle(state.channel?.title)}${ver}`
-        : `Connected${ver}`;
+      : `${displayChannelTitle(state.channel?.title)}${ver}`;
   const showBack = (activeTab === 'files' && currentPath !== '/' && !searchQuery) || !!activeMem;
   return { title, subtitle, showBack };
 }
@@ -1334,11 +1300,30 @@ function ensureMainShell() {
     render();
   });
   document.getElementById('btnTopSync')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btnTopSync');
+    if (btn) btn.classList.add('spinning');
+    toast('Refreshing app...');
     try {
-      await engine.syncAll();
-      toast('Synced with Telegram.');
+      engine.clearThumbQueue();
+      const tasks = [
+        engine.license.verify({ force: true }).catch(() => {}),
+        engine.updater.check({ force: true }).catch(() => {}),
+      ];
+      if (state.status === 'connected' && engine.tg) {
+        tasks.push(engine.syncAll().catch(() => {}));
+        if (activeTab === 'memories') {
+          if (state.memories?.activeGroup) tasks.push(engine.memories.refreshItems().catch(() => {}));
+          else tasks.push(engine.memories.refreshGroups().catch(() => {}));
+        }
+      }
+      await Promise.all(tasks);
+      engine.license.startStream();
+      render(true);
+      toast('App refreshed!');
     } catch (e) {
-      toast(e.message, true);
+      toast(e.message || 'Refresh failed.', true);
+    } finally {
+      if (btn) btn.classList.remove('spinning');
     }
   });
   document.getElementById('btnFab')?.addEventListener('click', () => {
