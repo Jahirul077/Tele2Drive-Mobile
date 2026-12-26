@@ -3,7 +3,7 @@ import { MobileEngine } from '../core/engine.js';
 import { validateApiKey } from '../core/telegram-client.js';
 import { baseOf, norm } from '../core/index-store.js';
 import { icons, iconForFile } from './icons.js';
-import { initNativeUI, saveBlobToDevice, shareBlob, applyStatusBarTheme } from './native.js';
+import { initNativeUI, saveBlobToDevice, shareBlob, shareTextLink, copyTextSafe, applyStatusBarTheme } from './native.js';
 import { GalleryLightbox } from './lightbox.js';
 import { PinPad } from './pin-pad.js';
 import { COUNTRY_CODES, detectDialCode, combinePhone } from './country-codes.js';
@@ -807,7 +807,7 @@ function renderSettingsTab() {
           ? `<div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.6.0')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.6.1')}</small>
       </div>
       <p>
         ${
@@ -950,7 +950,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>About MeghSilo</h2>
-      <p>Version 0.6.0${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
+      <p>Version 0.6.1${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }
@@ -1103,6 +1103,25 @@ function renderModal() {
           <button class="sheet-action" id="actMemShareLink">${icons.share} Share Invite Link</button>
           <button class="sheet-action" id="actMemCopyLink">${icons.link} Copy Invite Link</button>
           <button class="sheet-action danger" id="actMemRemove">${icons.trash} Remove from Memories</button>
+        </div>
+      </div>
+    `;
+  }
+
+  if (modal.kind === 'mem-invite') {
+    return `
+      <div class="overlay center" id="modalOverlay">
+        <div class="sheet">
+          <div class="row">
+            <div class="sheet-title grow" style="margin:0">Invite Friends</div>
+            <button class="icon-btn" id="btnModalCancel">${icons.x}</button>
+          </div>
+          <div class="sheet-sub">Share this private link for <b>${esc(modal.title || 'Memory Album')}</b>. Anyone who joins can upload & download original photos and videos.</div>
+          <input id="inpInviteLink" type="text" readonly value="${esc(modal.link || '')}" style="font-size:13px" />
+          <div class="row" style="margin-top:6px">
+            <button class="btn secondary grow" id="btnCopyInviteLink">${icons.link} Copy Link</button>
+            <button class="btn primary grow" id="btnShareInviteLink">${icons.share} Share</button>
+          </div>
         </div>
       </div>
     `;
@@ -1608,24 +1627,21 @@ async function downloadAndShare(node) {
 
 async function shareMemoryInvite(groupId, copyOnly = false) {
   try {
+    const group = (state.memories?.groups || []).find((g) => String(g.id) === String(groupId));
     const link = await engine.memories.getInviteLink(groupId);
     if (!link) return toast('Could not get invite link.', true);
-    if (!copyOnly && navigator.share) {
-      await navigator.share({
-        title: 'Join my MeghSilo Memory Album',
-        text: 'Join our private MeghSilo Memory group to upload & download original photos and videos together:',
-        url: link,
-      });
-      return;
+    if (copyOnly) {
+      const copied = await copyTextSafe(link);
+      if (copied) {
+        toast('Invite link copied! Share it with friends.');
+        return;
+      }
     }
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(link);
-      toast('Invite link copied! Share it with friends.');
-    } else {
-      prompt('Copy this invite link:', link);
-    }
+    // Always open the Invite modal with visible link + native Share + safe Copy
+    modal = { kind: 'mem-invite', title: group?.title || 'Memory Album', link };
+    render();
   } catch (e) {
-    if (e?.name !== 'AbortError') toast(e.message || 'Could not share link.', true);
+    toast(e.message || 'Could not get invite link.', true);
   }
 }
 
@@ -2268,6 +2284,41 @@ function bindEvents({ contentOnly = false, modalOnly = false } = {}) {
       toast('Deleted.');
     } catch (e) {
       toast(e.message, true);
+    }
+  });
+
+  const mInviteLink = modal?.link;
+  const mInviteTitle = modal?.title;
+  on('inpInviteLink', 'click', (e) => {
+    try { e.target.select(); e.target.setSelectionRange(0, e.target.value.length); } catch {}
+  });
+  on('btnCopyInviteLink', 'click', async () => {
+    if (!mInviteLink) return;
+    const ok = await copyTextSafe(mInviteLink);
+    if (ok) toast('Invite link copied!');
+    else {
+      const inp = document.getElementById('inpInviteLink');
+      if (inp) { inp.focus(); inp.select(); }
+      toast('Tap and hold the link above to copy.');
+    }
+  });
+  on('btnShareInviteLink', 'click', async () => {
+    if (!mInviteLink) return;
+    try {
+      const ok = await shareTextLink({
+        title: mInviteTitle ? `Join ${mInviteTitle}` : 'Join my MeghSilo Memory Album',
+        text: 'Join our private MeghSilo Memory group to upload & download original photos and videos together:',
+        url: mInviteLink,
+      });
+      if (!ok) {
+        const copied = await copyTextSafe(mInviteLink);
+        toast(copied ? 'Invite link copied! Share it anywhere.' : 'Select the link above to copy.');
+      }
+    } catch (e) {
+      if (e?.name !== 'AbortError' && !/cancel/i.test(e?.message || '')) {
+        const copied = await copyTextSafe(mInviteLink);
+        toast(copied ? 'Invite link copied!' : 'Tap and hold the link above to copy.');
+      }
     }
   });
 

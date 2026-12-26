@@ -107,6 +107,54 @@ export async function shareBlob(blob, fileName) {
   await saveBlobToDevice(blob, fileName);
 }
 
+/** Shares a text/link using Android's native share sheet (or Web Share API on iPhone/web). */
+export async function shareTextLink({ title, text, url }) {
+  if (Capacitor.isNativePlatform()) {
+    await Share.share({
+      title: title || 'Share Link',
+      text: text || '',
+      url: url || '',
+      dialogTitle: title || 'Share Link',
+    });
+    return true;
+  }
+  if (navigator.share) {
+    await navigator.share({ title, text, url });
+    return true;
+  }
+  return false;
+}
+
+/** Copies text safely across Android WebView (falls back to execCommand when Clipboard API denies write). */
+export async function copyTextSafe(text) {
+  const value = String(text || '');
+  if (!value) return false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = value;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    ta.style.left = '-9999px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, value.length);
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return !!ok;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Returns a reliable playable URL for video/audio inside Android WebView.
  * Uses a temporary cache file + Capacitor.convertFileSrc so hardware video decoding
