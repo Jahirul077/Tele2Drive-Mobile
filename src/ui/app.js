@@ -14,7 +14,8 @@ let state = {};
 let activeTab = 'files'; // files | transfers | sync | settings
 let currentPath = '/';
 let searchQuery = '';
-let viewMode = localStorage.getItem('skygram_view_mode') === 'grid' ? 'grid' : 'list';
+let viewMode = (localStorage.getItem('meghsilo_view_mode') || localStorage.getItem('skygram_view_mode')) === 'grid' ? 'grid' : 'list';
+let sortMode = localStorage.getItem('meghsilo_sort_mode') || 'newest'; // newest | name | size
 let loginMode = 'phone'; // phone | qr
 let selectedDial = detectDialCode();
 let localPhoneInput = '';
@@ -27,6 +28,13 @@ let scrollEndTimer = null;
 let pendingRender = false;
 let lastScrollTop = 0;
 let thumbObserver = null;
+let lastRenderSig = '';
+
+function displayChannelTitle(title) {
+  const t = String(title || '').trim();
+  if (!t || /tele2drive|teledisco/i.test(t)) return 'MeghSilo';
+  return t;
+}
 
 const engine = new MobileEngine((next) => {
   state = next;
@@ -279,14 +287,24 @@ function isVideoFile(name) {
   return /\.(mp4|mkv|mov|webm|m4v|3gp)$/i.test(String(name || ''));
 }
 
+function sortedItems(list) {
+  return list.slice().sort((a, b) => {
+    if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
+    if (sortMode === 'newest') return (b.mtime || 0) - (a.mtime || 0);
+    if (sortMode === 'size') return (b.size || 0) - (a.size || 0);
+    return baseOf(a.path).localeCompare(baseOf(b.path));
+  });
+}
+
+function sortLabel() {
+  return sortMode === 'newest' ? 'Newest' : sortMode === 'size' ? 'Largest' : 'A–Z';
+}
+
 function renderFilesTab() {
   const stats = state.stats || { files: 0, dirs: 0, bytes: 0 };
   const items = searchQuery.trim()
-    ? engine.index.search(searchQuery)
-    : engine.index.list(currentPath).sort((a, b) => {
-        if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
-        return baseOf(a.path).localeCompare(baseOf(b.path));
-      });
+    ? sortedItems(engine.index.search(searchQuery))
+    : sortedItems(engine.index.list(currentPath));
 
   const encWarning = state.crypto?.needsPassword
     ? `<div class="notice" style="margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:8px">
@@ -321,7 +339,7 @@ function renderFilesTab() {
           const isEnc = (n.parts || []).some((pt) => pt && pt.cx);
           return `
             <div class="grid-tile" data-open-file="${esc(n.path)}" ${wantsThumb && !cachedUrl ? `data-thumb-path="${esc(n.path)}" data-thumb-mode="grid"` : ''}>
-              ${cachedUrl ? `<img src="${cachedUrl}" alt="${esc(name)}" />` : `<div class="grid-fallback">${ic.svg}</div>`}
+              ${cachedUrl ? `<img src="${cachedUrl}" alt="${esc(name)}" decoding="async" />` : `<div class="grid-fallback">${ic.svg}</div>`}
               ${isVideoFile(name) ? `<span class="grid-badge">VIDEO</span>` : isEnc ? `<span class="grid-badge">LOCK</span>` : ''}
               <div class="grid-label">${esc(name)}</div>
               <button class="grid-menu" data-node-menu="${esc(n.path)}" aria-label="Actions">${icons.more}</button>
@@ -356,7 +374,7 @@ function renderFilesTab() {
             return `
               <div class="file-item" data-open-file="${esc(n.path)}">
                 <div class="file-ic ${ic.cls}${wantsThumb ? ' has-thumb' : ''}" ${wantsThumb && !cachedUrl ? `data-thumb-path="${esc(n.path)}" data-thumb-mode="list"` : ''}>
-                  ${cachedUrl ? `<img class="file-thumb-img" src="${cachedUrl}" alt="${esc(name)}" />` : ic.svg}
+                  ${cachedUrl ? `<img class="file-thumb-img" src="${cachedUrl}" alt="${esc(name)}" decoding="async" />` : ic.svg}
                 </div>
                 <div class="file-meta">
                   <div class="file-name">${esc(name)}</div>
@@ -388,7 +406,7 @@ function renderFilesTab() {
       </div>
       <button class="view-toggle" id="btnToggleView" aria-label="Toggle Grid/List">${viewMode === 'grid' ? icons.list : icons.grid}</button>
     </div>
-    ${searchQuery ? `<div class="muted" style="font-size:12px;margin-bottom:8px">${items.length} result(s) for "${esc(searchQuery)}"</div>` : renderBreadcrumbs()}
+    ${searchQuery ? `<div class="muted" style="font-size:12px;margin-bottom:8px">${items.length} result(s) for "${esc(searchQuery)}"</div>` : `<div class="crumb-row">${renderBreadcrumbs()}<button class="sort-pill" id="btnCycleSort">Sort: ${sortLabel()}</button></div>`}
     ${listHtml}
   `;
 }
@@ -627,7 +645,7 @@ function renderSettingsTab() {
     <div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.4.1')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.4.2')}</small>
       </div>
       <p>
         ${
@@ -652,7 +670,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>Account</h2>
-      <p><b>${esc(u.name || 'Telegram User')}</b>${u.username ? ` (@${esc(u.username)})` : ''}<br/>Phone: ${esc(u.phone || '-')}<br/>Storage Channel: <b>${esc(state.channel?.title || 'MeghSilo')}</b></p>
+      <p><b>${esc(u.name || 'Telegram User')}</b>${u.username ? ` (@${esc(u.username)})` : ''}<br/>Phone: ${esc(u.phone || '-')}<br/>Storage Channel: <b>${esc(displayChannelTitle(state.channel?.title))}</b></p>
       <div class="row wrap">
         <button class="btn secondary grow" id="btnOpenKey">${state.apiSource === 'builtin' ? 'Custom API Key' : `API Key (${esc(state.apiId || '')})`}</button>
         <button class="btn danger" id="btnLogout">${icons.logout} Sign Out</button>
@@ -727,7 +745,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>About MeghSilo</h2>
-      <p>Version 0.4.1 · Unlimited personal cloud drive powered by Telegram.<br/>Not affiliated with Telegram.</p>
+      <p>Version 0.4.2 · Unlimited personal cloud drive powered by Telegram.<br/>Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }
@@ -878,7 +896,7 @@ function renderMain() {
   const subtitle = state.connecting
     ? (state.offline ? 'Offline · showing cached files' : 'Connecting...')
     : state.user?.name
-      ? `${state.user.name} · ${state.channel?.title || 'MeghSilo'}`
+      ? `${state.user.name} · ${displayChannelTitle(state.channel?.title)}`
       : 'Connected';
 
   const tabHtml =
@@ -927,7 +945,51 @@ function renderMain() {
   `;
 }
 
-function render() {
+function computeRenderSig() {
+  const s = state;
+  const base = `${s.status}|${s.connecting}|${s.offline}|${activeTab}|${!!modal}|${modal?.kind || ''}|${busyFlag}|${s.updater?.showBanner}|${s.updater?.downloading}|${s.updater?.progress?.pct || 0}|${s.updater?.needPermission}|${s.updater?.lastError || ''}`;
+  if (s.status !== 'connected') return base + `|${loginMode}|${!!s.qr?.dataUrl}|${s.apiSource}`;
+  if (activeTab === 'files') {
+    return `${base}|${currentPath}|${searchQuery}|${viewMode}|${sortMode}|${s.stats?.files || 0}|${s.stats?.dirs || 0}|${s.stats?.bytes || 0}|${s.crypto?.needsPassword}|${s.user?.name || ''}|${s.channel?.title || ''}`;
+  }
+  if (activeTab === 'transfers') {
+    const tx = (s.transfers || []).map((t) => `${t.id}:${t.status}:${t.done}:${t.total}`).join(',');
+    return `${base}|${tx}`;
+  }
+  if (activeTab === 'sync') {
+    const mb = s.mediaBackup || {};
+    return `${base}|${s.sync?.running}|${s.sync?.lastSync}|${s.sync?.lastCheck}|${s.sync?.progress?.added || 0}|${s.sync?.selectedChats}|${(s.sync?.folders || []).length}|${mb.running}|${mb.enabled}|${mb.wifiOnly}|${mb.includeVideos}|${mb.backedUpCount}|${(mb.albumIds || []).join(',')}|${(mb.albums || []).length}|${mb.progress?.done || 0}|${mb.progress?.total || 0}|${mb.progress?.currentName || ''}|${mb.lastStatus || ''}|${cachedChats ? cachedChats.length : -1}`;
+  }
+  // settings
+  return `${base}|${s.user?.name || ''}|${s.channel?.title || ''}|${s.stats?.bytes || 0}|${s.cache?.bytes || 0}|${s.cache?.count || 0}|${s.crypto?.enabled}|${s.crypto?.unlocked}|${s.crypto?.exists}|${s.updater?.checking}|${s.updater?.lastCheck}|${s.updater?.available?.tag || ''}|${(s.log || []).length}`;
+}
+
+function updateLiveIndicators() {
+  const syncBtn = document.getElementById('btnTopSync');
+  if (syncBtn) syncBtn.classList.toggle('spinning', !!(state.sync?.running || state.mediaBackup?.running));
+  const txNav = document.querySelector('[data-tab="transfers"]');
+  if (txNav) {
+    const activeTx = (state.transfers || []).some((t) => t.status === 'active');
+    let dot = txNav.querySelector('.nav-dot');
+    if (activeTx && !dot) {
+      dot = document.createElement('span');
+      dot.className = 'nav-dot';
+      txNav.prepend(dot);
+    } else if (!activeTx && dot) {
+      dot.remove();
+    }
+  }
+}
+
+function render(force = false) {
+  const sig = computeRenderSig();
+  if (!force && sig === lastRenderSig && root.firstElementChild) {
+    // Skip full DOM rebuild — just update spinner & active transfer dot in-place (zero flicker!)
+    updateLiveIndicators();
+    return;
+  }
+  lastRenderSig = sig;
+
   // Preserve scroll position & input focus across background re-renders
   const prevContent = root.querySelector('.content');
   if (prevContent) lastScrollTop = prevContent.scrollTop;
@@ -936,6 +998,11 @@ function render() {
   const prevBackupDestFocused = activeId === 'inpBackupDest';
   const prevBackupDestVal = prevBackupDestFocused ? document.activeElement.value : null;
   const prevCaret = (prevSearchFocused || prevBackupDestFocused) ? document.activeElement.selectionStart : null;
+
+  if (thumbObserver && (state.status !== 'connected' || activeTab !== 'files')) {
+    thumbObserver.disconnect();
+    thumbObserver = null;
+  }
 
   if (state.status === 'booting') {
     root.innerHTML = `<div class="shell"><div class="content" style="display:grid;place-items:center"><div style="text-align:center"><img src="./icon.png" width="64" height="64"/><p class="muted">Starting MeghSilo...</p></div></div></div>`;
@@ -1000,9 +1067,10 @@ function applyThumbToEl(el, url) {
     const img = document.createElement('img');
     img.src = url;
     img.alt = '';
+    img.decoding = 'async';
     el.prepend(img);
   } else {
-    el.innerHTML = `<img class="file-thumb-img" src="${url}" alt="" />`;
+    el.innerHTML = `<img class="file-thumb-img" src="${url}" alt="" decoding="async" />`;
   }
 }
 
@@ -1042,11 +1110,8 @@ function setupThumbLoader(scrollRoot) {
 
 function currentFileItems() {
   const list = searchQuery.trim()
-    ? engine.index.search(searchQuery)
-    : engine.index.list(currentPath).sort((a, b) => {
-        if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
-        return baseOf(a.path).localeCompare(baseOf(b.path));
-      });
+    ? sortedItems(engine.index.search(searchQuery))
+    : sortedItems(engine.index.list(currentPath));
   return list.filter((n) => n.type === 'file');
 }
 
@@ -1231,11 +1296,31 @@ function bindEvents() {
     lastScrollTop = 0;
     render();
   });
+  const bindEnter = (id, btnId) => {
+    const inp = document.getElementById(id);
+    if (inp) inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); document.getElementById(btnId)?.click(); }
+    });
+  };
+  bindEnter('inpPhone', 'btnSendCode');
+  bindEnter('inpCode', 'btnVerifyCode');
+  bindEnter('inp2fa', 'btnVerify2fa');
+  bindEnter('inpPrompt', 'btnModalOk');
+  bindEnter('inpPrompt2', 'btnModalOk');
+  bindEnter('inpApiHash', 'btnSaveKey');
+
   on('btnToggleView', 'click', () => {
     viewMode = viewMode === 'grid' ? 'list' : 'grid';
-    try { localStorage.setItem('skygram_view_mode', viewMode); } catch {}
+    try { localStorage.setItem('meghsilo_view_mode', viewMode); } catch {}
     lastScrollTop = 0;
-    render();
+    render(true);
+  });
+  on('btnCycleSort', 'click', () => {
+    const order = ['newest', 'name', 'size'];
+    sortMode = order[(order.indexOf(sortMode) + 1) % order.length];
+    try { localStorage.setItem('meghsilo_sort_mode', sortMode); } catch {}
+    lastScrollTop = 0;
+    render(true);
   });
   on('btnGoUnlock', 'click', () => {
     activeTab = 'settings';

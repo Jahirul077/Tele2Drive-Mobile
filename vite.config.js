@@ -45,7 +45,7 @@ export default defineConfig({
   ],
   define: {
     global: 'globalThis',
-    __SKYGRAM_BUILTIN_KEY__: JSON.stringify(BUILTIN_KEY),
+    __MEGHSILO_BUILTIN_KEY__: JSON.stringify(BUILTIN_KEY),
   },
   resolve: {
     alias: {

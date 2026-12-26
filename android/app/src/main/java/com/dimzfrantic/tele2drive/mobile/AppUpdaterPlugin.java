@@ -101,7 +101,7 @@ public class AppUpdaterPlugin extends Plugin {
     private File getApkFile() {
         File dir = new File(getContext().getCacheDir(), "updates");
         if (!dir.exists()) dir.mkdirs();
-        return new File(dir, "Tele2Drive-Mobile-update.apk");
+        return new File(dir, "MeghSilo-update.apk");
     }
 
     @PluginMethod

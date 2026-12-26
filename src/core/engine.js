@@ -12,7 +12,7 @@ import { keyId, createVault, wrapKey, openVault, bytesToBase64, base64ToBytes } 
 
 function decodeBuiltinApi() {
   try {
-    const raw = typeof __SKYGRAM_BUILTIN_KEY__ !== 'undefined' ? __SKYGRAM_BUILTIN_KEY__ : null;
+    const raw = typeof __MEGHSILO_BUILTIN_KEY__ !== 'undefined' ? __MEGHSILO_BUILTIN_KEY__ : null;
     if (!raw) return null;
     const bin = atob(raw);
     const out = new Uint8Array(bin.length);

@@ -885,6 +885,63 @@ a { color: var(--blue-light); text-decoration: none; }
 /* Lightbox Delete button tint */
 .lb-del { color: var(--red) !important; }
 
+button, .file-item, .grid-tile, .crumb, .nav-btn, .sheet-action {
+  touch-action: manipulation;
+}
+
+@keyframes sheetUp {
+  from { transform: translate3d(0, 26px, 0); opacity: 0.7; }
+  to { transform: translate3d(0, 0, 0); opacity: 1; }
+}
+
+@keyframes thumbIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.file-item {
+  content-visibility: auto;
+  contain-intrinsic-size: 72px;
+}
+
+.grid-tile {
+  content-visibility: auto;
+  contain-intrinsic-size: 112px;
+}
+
+.file-thumb-img, .grid-tile img {
+  animation: thumbIn 0.18s ease-out;
+}
+
+.sheet {
+  animation: sheetUp 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sort-pill {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 5px 10px;
+  font: 600 11.5px inherit;
+  cursor: pointer;
+  flex: none;
+  white-space: nowrap;
+}
+.sort-pill:active { background: var(--panel2); color: var(--text); }
+.crumb-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.crumb-row .breadcrumbs {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+  padding-bottom: 2px;
+}
+
 /* Details sheet rows (Lightbox + File Menu) */
 .detail-list { display: flex; flex-direction: column; gap: 8px; }
 .detail-row {
