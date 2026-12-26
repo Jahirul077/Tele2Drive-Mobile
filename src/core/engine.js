@@ -39,12 +39,15 @@ const withTimeout = (p, ms) =>
 export class MobileEngine {
   constructor(onState) {
     this.storage = new StorageAdapter();
-    this.config = {};
+    // Synchronous boot check: if a saved session exists, open straight into Files on frame 0
+    // with ZERO Login / "Starting MeghSilo..." flash!
+    this.config = this.storage.loadConfigSync();
     this.index = new IndexStore(this.storage);
     this.tg = null;
-    this.user = null;
-    this.status = 'booting'; // booting | no-key | disconnected | reconnecting | waiting-qr | waiting-code | waiting-password | connected
-    this.connecting = false; // subtle background connect indicator while already showing Files
+    this.user = this.config.savedUser || null;
+    const hasSavedSession = !!(this._api() && this.config.session);
+    this.status = hasSavedSession ? 'connected' : 'booting'; // booting | no-key | disconnected | reconnecting | waiting-qr | waiting-code | waiting-password | connected
+    this.connecting = hasSavedSession; // subtle background connect indicator while already showing Files
     this.qr = null;
     this.phone = '';
     this.offline = false;
@@ -157,21 +160,43 @@ export class MobileEngine {
   }
 
   async init() {
+    // Load local IndexedDB index immediately so Files show real folders/photos right away
+    const idxPromise = this.index.load().then(() => {
+      if (this.status === 'connected') this._emit();
+    }).catch(() => {});
+
+    // Refresh authoritative config from native Capacitor Preferences
     this.config = await this.storage.loadConfig();
-    await this.mediaBackup.init();
-    await this.updater.init();
-    // Check for app updates quietly in the background (max once/hour)
-    setTimeout(() => { this.updater.check({ force: false }).catch(() => {}); }, 2000);
+    if (this.config.savedUser && !this.user) this.user = this.config.savedUser;
+
     if (!this._api()) {
       this.status = 'no-key';
+      this.connecting = false;
       this._emit();
       return;
     }
     if (!this.config.session) {
       this.status = 'disconnected';
+      this.connecting = false;
       this._emit();
       return;
     }
+
+    // Ensure we stay on Files while connecting in background (no login/loading flash!)
+    this.status = 'connected';
+    this.connecting = true;
+    this._emit();
+
+    await idxPromise;
+    // Initialize backup ledger & updater in parallel without delaying Files UI
+    Promise.all([
+      this.mediaBackup.init().catch(() => {}),
+      this.updater.init().catch(() => {}),
+    ]).then(() => {
+      this._emit();
+      setTimeout(() => { this.updater.check({ force: false }).catch(() => {}); }, 2500);
+    });
+
     await this.resume();
   }
 
@@ -223,22 +248,16 @@ export class MobileEngine {
   async resume() {
     if (!this._api() || !this.config.session) {
       this.status = this._api() ? 'disconnected' : 'no-key';
+      this.connecting = false;
       this._emit();
       return false;
     }
-    // Instant Offline-First Launch: show cached Files immediately (<100ms) instead of flashing
-    // the Login / "Connecting to Telegram..." screen for 4-5 seconds on every app open!
-    const hasLocal = await this.index.load();
-    this.user = this.config.savedUser || null;
-    if (hasLocal || this.config.channel) {
-      this.status = 'connected';
-      this.connecting = true;
-      this.offline = false;
-      this._emit();
-    } else {
-      this.status = 'reconnecting';
-      this._emit();
-    }
+    // Never flash the Login / "Connecting to Telegram..." screen when a session is saved!
+    // Always stay on Files with a subtle "Connecting..." subtitle in the topbar.
+    this.status = 'connected';
+    this.connecting = true;
+    this.offline = false;
+    this._emit();
 
     this.log('Connecting in background with saved session...');
     this._reconnectingBg = true;

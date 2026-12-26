@@ -36,6 +36,8 @@ function displayChannelTitle(title) {
   return t;
 }
 
+const STORAGE_QUOTA_BYTES = 1024 * 1024 * 1024 * 1024 * 1024; // 1 PB displayed cloud quota
+
 const engine = new MobileEngine((next) => {
   state = next;
   // Defer background re-renders while the user is actively scrolling so the UI
@@ -46,6 +48,8 @@ const engine = new MobileEngine((next) => {
   }
   render();
 });
+// Populate state synchronously so frame 0 opens straight into Files when logged in!
+state = engine.state();
 
 const lightbox = new GalleryLightbox({
   engine,
@@ -65,7 +69,9 @@ function fmtBytes(n) {
   if (b < 1024) return b + ' B';
   if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
   if (b < 1024 * 1024 * 1024) return (b / (1024 * 1024)).toFixed(1) + ' MB';
-  return (b / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+  if (b < 1024 * 1024 * 1024 * 1024) return (b / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+  if (b < 1024 * 1024 * 1024 * 1024 * 1024) return (b / (1024 * 1024 * 1024 * 1024)).toFixed(2) + ' TB';
+  return (b / (1024 * 1024 * 1024 * 1024 * 1024)).toFixed(2) + ' PB';
 }
 
 function fmtTime(ms) {
@@ -396,7 +402,7 @@ function renderFilesTab() {
     <div class="stats-grid">
       <div class="stat-card"><b>${stats.files}</b><span>Files</span></div>
       <div class="stat-card"><b>${stats.dirs}</b><span>Folders</span></div>
-      <div class="stat-card"><b>${fmtBytes(stats.bytes)}</b><span>Used · ∞</span></div>
+      <div class="stat-card"><b>${fmtBytes(stats.bytes)}</b><span>of 1 PB</span></div>
     </div>
     <div class="search-row">
       <div class="search-bar">
@@ -645,7 +651,7 @@ function renderSettingsTab() {
     <div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.4.2')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.4.4')}</small>
       </div>
       <p>
         ${
@@ -706,12 +712,14 @@ function renderSettingsTab() {
     <div class="card">
       <div class="row">
         <h2 class="grow">Cloud & Device Storage</h2>
-        <small class="muted">∞ Unlimited</small>
+        <small class="green" style="font-weight:600">1 PB Cloud</small>
       </div>
       <div class="storage-hero">
-        <b>${fmtBytes(state.stats?.bytes || 0)}</b>
-        <span>${state.stats?.files || 0} files · ${state.stats?.dirs || 0} folders</span>
+        <b>${fmtBytes(state.stats?.bytes || 0)} <small class="muted" style="font-size:13px;font-weight:500">/ 1 PB</small></b>
+        <span>${fmtBytes(Math.max(0, STORAGE_QUOTA_BYTES - (state.stats?.bytes || 0)))} free</span>
       </div>
+      <div class="bar"><i style="width:${Math.min(100, (state.stats?.bytes || 0) > 0 ? Math.max(0.5, ((state.stats?.bytes || 0) / STORAGE_QUOTA_BYTES) * 100) : 0).toFixed(4)}%"></i></div>
+      <small class="muted" style="font-size:11.5px">${(((state.stats?.bytes || 0) / STORAGE_QUOTA_BYTES) * 100).toFixed(4)}% used · ${state.stats?.files || 0} files · ${state.stats?.dirs || 0} folders</small>
       <div class="storage-cats">
         ${Object.entries(state.stats?.categories || {})
           .filter(([, v]) => v.bytes > 0 || v.count > 0)
@@ -745,7 +753,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>About MeghSilo</h2>
-      <p>Version 0.4.2 · Unlimited personal cloud drive powered by Telegram.<br/>Not affiliated with Telegram.</p>
+      <p>Version 0.4.4 · Personal cloud drive powered by Telegram.<br/>Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }

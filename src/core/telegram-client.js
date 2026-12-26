@@ -44,7 +44,7 @@ export class TelegramStorage {
       autoReconnect: true,
       useWSS: true,
       deviceModel: 'MeghSilo Mobile',
-      appVersion: '0.4.2',
+      appVersion: '0.4.4',
       systemVersion: 'Android',
     });
     this.client.setLogLevel('error');
@@ -850,7 +850,7 @@ export async function validateApiKey(apiId, apiHash) {
     autoReconnect: false,
     useWSS: true,
     deviceModel: 'MeghSilo Mobile',
-    appVersion: '0.4.2',
+    appVersion: '0.4.4',
     systemVersion: 'Android',
   });
   c.setLogLevel('error');

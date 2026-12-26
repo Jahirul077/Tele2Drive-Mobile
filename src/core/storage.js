@@ -75,17 +75,25 @@ async function idbDel(key) {
 }
 
 export class StorageAdapter {
-  async loadConfig() {
-    try {
-      const { value } = await Preferences.get({ key: CONFIG_KEY });
-      if (value) return JSON.parse(value);
-    } catch {}
+  /** Synchronous fast read from localStorage so the very first frame never flashes Login/Loading. */
+  loadConfigSync() {
     try {
       const raw = localStorage.getItem(CONFIG_KEY);
       return raw ? JSON.parse(raw) : {};
     } catch {
       return {};
     }
+  }
+
+  async loadConfig() {
+    try {
+      const { value } = await Preferences.get({ key: CONFIG_KEY });
+      if (value) {
+        try { localStorage.setItem(CONFIG_KEY, value); } catch {}
+        return JSON.parse(value);
+      }
+    } catch {}
+    return this.loadConfigSync();
   }
 
   async saveConfig(cfg) {
