@@ -17,10 +17,27 @@ function blobToBase64(blob) {
   });
 }
 
-export async function initNativeUI(onBack, onResume) {
+export async function applyStatusBarTheme(theme) {
+  const colors = {
+    midnight: '#17212b',
+    oled: '#000000',
+    light: '#ffffff',
+  };
+  const bg = colors[theme] || colors.midnight;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', bg);
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await StatusBar.setStyle({ style: theme === 'light' ? Style.Light : Style.Dark });
+    await StatusBar.setBackgroundColor({ color: bg });
+  } catch {}
+}
+
+export async function initNativeUI(onBack, onResume, onPause) {
   if (!Capacitor.isNativePlatform()) {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && onResume) onResume();
+      else if (document.visibilityState === 'hidden' && onPause) onPause();
     });
     return;
   }
@@ -37,6 +54,7 @@ export async function initNativeUI(onBack, onResume) {
   try {
     CapApp.addListener('appStateChange', ({ isActive }) => {
       if (isActive && onResume) onResume();
+      else if (!isActive && onPause) onPause();
     });
   } catch {}
 }

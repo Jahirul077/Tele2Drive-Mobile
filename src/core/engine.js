@@ -7,6 +7,7 @@ import { FoldersManager } from './folders.js';
 import { MediaBackupManager } from './media-backup.js';
 import { MediaCache } from './media-cache.js';
 import { UpdaterManager } from './updater.js';
+import { createPinRecord, verifyPin, isPathHidden } from './security.js';
 import { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal, nomeSeguro } from './sync.js';
 import { keyId, createVault, wrapKey, openVault, bytesToBase64, base64ToBytes } from './crypto-vault.js';
 
@@ -70,6 +71,8 @@ export class MobileEngine {
     this.thumbUrls = new Map(); // cacheKey -> objectURL
     this._thumbQueue = [];
     this._thumbInFlight = 0;
+    this.hiddenUnlocked = false;
+    this.appLocked = !!(this.config.appLock && this.config.appLock.enabled);
 
     this.index.onChange = () => {
       this._scheduleBackup();
@@ -155,6 +158,12 @@ export class MobileEngine {
       mediaBackup: this.mediaBackup.info(),
       cache: this.mediaCache.stats(),
       updater: this.updater.info(),
+      security: {
+        appLockEnabled: !!(this.config.appLock && this.config.appLock.enabled),
+        appLocked: this.appLocked,
+        hiddenFolders: Array.isArray(this.config.hiddenFolders) ? this.config.hiddenFolders : [],
+        hiddenUnlocked: this.hiddenUnlocked,
+      },
       log: this.logLines.slice(-100),
     };
   }
@@ -167,6 +176,7 @@ export class MobileEngine {
 
     // Refresh authoritative config from native Capacitor Preferences
     this.config = await this.storage.loadConfig();
+    if (this.config.appLock?.enabled && !this._hasUnlockedOnce) this.appLocked = true;
     if (this.config.savedUser && !this.user) this.user = this.config.savedUser;
 
     if (!this._api()) {
@@ -885,6 +895,74 @@ export class MobileEngine {
     }
     this.thumbUrls.clear();
     this.log('Local preview cache cleared.');
+    this._emit();
+  }
+
+  // ---------- App Lock PIN & Hidden Folders ----------
+  async setAppLockPin(pin) {
+    this.config.appLock = createPinRecord(pin);
+    await this._saveConfig();
+    this.log('App Lock PIN enabled.');
+    this._emit();
+  }
+
+  async disableAppLock() {
+    this.config.appLock = { enabled: false };
+    this.appLocked = false;
+    this.hiddenUnlocked = false;
+    await this._saveConfig();
+    this.log('App Lock disabled.');
+    this._emit();
+  }
+
+  verifyAppLockPin(pin) {
+    return verifyPin(this.config.appLock, pin);
+  }
+
+  unlockApp(pin) {
+    if (verifyPin(this.config.appLock, pin)) {
+      this._hasUnlockedOnce = true;
+      this.appLocked = false;
+      this._emit();
+      return true;
+    }
+    return false;
+  }
+
+  lockApp() {
+    if (this.config.appLock && this.config.appLock.enabled) {
+      this.appLocked = true;
+    }
+    this.hiddenUnlocked = false;
+    this._emit();
+  }
+
+  isHidden(path) {
+    return isPathHidden(path, this.config.hiddenFolders);
+  }
+
+  async toggleHideFolder(folderPath) {
+    const p = norm(folderPath);
+    const list = Array.isArray(this.config.hiddenFolders) ? [...this.config.hiddenFolders] : [];
+    const idx = list.findIndex((x) => x.toLowerCase() === p.toLowerCase());
+    let hidden;
+    if (idx >= 0) {
+      list.splice(idx, 1);
+      hidden = false;
+      this.log(`Folder unhidden: ${p}`);
+    } else {
+      list.push(p);
+      hidden = true;
+      this.log(`Folder hidden: ${p}`);
+    }
+    this.config.hiddenFolders = list;
+    await this._saveConfig();
+    this._emit();
+    return hidden;
+  }
+
+  setHiddenUnlocked(unlocked) {
+    this.hiddenUnlocked = !!unlocked;
     this._emit();
   }
 

@@ -12,6 +12,17 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" href="./icon.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('meghsilo_theme') || 'midnight';
+        if (t !== 'midnight' && t !== 'oled' && t !== 'light') t = 'midnight';
+        document.documentElement.setAttribute('data-theme', t);
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.setAttribute('content', t === 'oled' ? '#000000' : t === 'light' ? '#ffffff' : '#17212b');
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
   <div id="app"></div>

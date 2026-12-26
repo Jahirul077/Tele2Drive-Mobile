@@ -8,6 +8,7 @@ import { mesclarIndices, migrarCategorias, categoria, nomeSeguro } from '../src/
 import { keyId, createVault, openVault, wrapKey, applyCTR, createEncryptor } from '../src/core/crypto-vault.js';
 import { isNewerVersion } from '../src/core/updater.js';
 import { TelegramStorage } from '../src/core/telegram-client.js';
+import { createPinRecord, verifyPin, isPathHidden } from '../src/core/security.js';
 
 const require = createRequire(import.meta.url);
 const desktopCifraPath = fileURLToPath(new URL('../../Tele2Drive/src/cifra.js', import.meta.url));
@@ -201,6 +202,27 @@ console.log('6) Testing upload chunk alignment & byte-for-byte integrity...');
   const badUploader = fakeTg.novoEnvio({ nome: 'bad.jpg', tamanho: 10000 });
   await badUploader.pushChunk(new Uint8Array(4000));
   await assert.rejects(() => badUploader.finish('bad'), /Incomplete upload/);
+}
+console.log('   OK');
+
+console.log('7) Testing App Lock PIN & Hidden Folders helpers...');
+{
+  assert.throws(() => createPinRecord('123'), /4 digits/);
+  assert.throws(() => createPinRecord('abcd'), /4 digits/);
+  const rec = createPinRecord('2580');
+  assert.equal(rec.enabled, true);
+  assert.notEqual(rec.hash, '2580');
+  assert.equal(verifyPin(rec, '2580'), true);
+  assert.equal(verifyPin(rec, '0000'), false);
+  assert.equal(verifyPin({ enabled: false }, '2580'), false);
+
+  const hidden = ['/Secret', '/Work/Private'];
+  assert.equal(isPathHidden('/Secret', hidden), true);
+  assert.equal(isPathHidden('/secret/photo.jpg', hidden), true);
+  assert.equal(isPathHidden('/Work/Private/doc.pdf', hidden), true);
+  assert.equal(isPathHidden('/Secret2', hidden), false);
+  assert.equal(isPathHidden('/Work/Public', hidden), false);
+  assert.equal(isPathHidden('/Secret', []), false);
 }
 console.log('   OK');
 

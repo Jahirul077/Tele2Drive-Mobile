@@ -3,8 +3,9 @@ import { MobileEngine } from '../core/engine.js';
 import { validateApiKey } from '../core/telegram-client.js';
 import { baseOf, norm } from '../core/index-store.js';
 import { icons, iconForFile } from './icons.js';
-import { initNativeUI, saveBlobToDevice, shareBlob } from './native.js';
+import { initNativeUI, saveBlobToDevice, shareBlob, applyStatusBarTheme } from './native.js';
 import { GalleryLightbox } from './lightbox.js';
+import { PinPad } from './pin-pad.js';
 import { COUNTRY_CODES, detectDialCode, combinePhone } from './country-codes.js';
 import { guessMime } from '../core/telegram-client.js';
 
@@ -16,6 +17,8 @@ let currentPath = '/';
 let searchQuery = '';
 let viewMode = (localStorage.getItem('meghsilo_view_mode') || localStorage.getItem('skygram_view_mode')) === 'grid' ? 'grid' : 'list';
 let sortMode = localStorage.getItem('meghsilo_sort_mode') || 'newest'; // newest | name | size
+let themeMode = localStorage.getItem('meghsilo_theme') || 'midnight'; // midnight | oled | light
+let pausedAt = 0;
 let loginMode = 'phone'; // phone | qr
 let selectedDial = detectDialCode();
 let localPhoneInput = '';
@@ -55,6 +58,26 @@ const lightbox = new GalleryLightbox({
   engine,
   onToast: (msg, err) => toast(msg, err),
 });
+
+const pinPad = new PinPad();
+
+function applyTheme(t) {
+  themeMode = ['midnight', 'oled', 'light'].includes(t) ? t : 'midnight';
+  document.documentElement.setAttribute('data-theme', themeMode);
+  try { localStorage.setItem('meghsilo_theme', themeMode); } catch {}
+  applyStatusBarTheme(themeMode);
+}
+
+function showAppLockIfNeeded() {
+  if (engine.appLocked && !pinPad.isOpen()) {
+    pinPad.open({
+      mode: 'unlock',
+      title: 'MeghSilo Locked',
+      subtitle: 'Enter your 4-digit PIN to continue',
+      onVerify: (pin) => engine.unlockApp(pin),
+    });
+  }
+}
 
 function esc(s) {
   return String(s ?? '')
@@ -100,6 +123,10 @@ function closeModal() {
 }
 
 function handleHardwareBack() {
+  if (pinPad.isOpen()) {
+    if (!engine.appLocked) pinPad.close();
+    return true;
+  }
   if (lightbox.isOpen()) {
     lightbox.close();
     return true;
@@ -294,7 +321,9 @@ function isVideoFile(name) {
 }
 
 function sortedItems(list) {
-  return list.slice().sort((a, b) => {
+  const showHidden = !!state.security?.hiddenUnlocked;
+  const visible = showHidden ? list : list.filter((n) => !engine.isHidden(n.path));
+  return visible.slice().sort((a, b) => {
     if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
     if (sortMode === 'newest') return (b.mtime || 0) - (a.mtime || 0);
     if (sortMode === 'size') return (b.size || 0) - (a.size || 0);
@@ -331,9 +360,11 @@ function renderFilesTab() {
         .map((n) => {
           const name = baseOf(n.path);
           if (n.type === 'dir') {
+            const isHid = engine.isHidden(n.path);
             return `
               <div class="grid-tile is-folder" data-open-dir="${esc(n.path)}">
                 <div class="grid-fallback">${icons.folder}</div>
+                ${isHid ? `<span class="grid-badge">HIDDEN</span>` : ''}
                 <div class="grid-label">${esc(name)}</div>
                 <button class="grid-menu" data-node-menu="${esc(n.path)}" aria-label="Actions">${icons.more}</button>
               </div>
@@ -361,12 +392,16 @@ function renderFilesTab() {
             const name = baseOf(n.path);
             if (n.type === 'dir') {
               const count = engine.index.list(n.path).length;
+              const isHid = engine.isHidden(n.path);
               return `
                 <div class="file-item" data-open-dir="${esc(n.path)}">
                   <div class="file-ic ic-folder">${icons.folder}</div>
                   <div class="file-meta">
                     <div class="file-name">${esc(name)}</div>
-                    <div class="file-sub">${searchQuery ? esc(n.path) : `${count} item${count === 1 ? '' : 's'}`}</div>
+                    <div class="file-sub">
+                      <span>${searchQuery ? esc(n.path) : `${count} item${count === 1 ? '' : 's'}`}</span>
+                      ${isHid ? `<span class="badge-hidden">${icons.eyeOff}Hidden</span>` : ''}
+                    </div>
                   </div>
                   <button class="icon-btn" data-node-menu="${esc(n.path)}" aria-label="Actions">${icons.more}</button>
                 </div>
@@ -659,7 +694,7 @@ function renderSettingsTab() {
           ? `<div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.4.4')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.5.0')}</small>
       </div>
       <p>
         ${
@@ -683,6 +718,44 @@ function renderSettingsTab() {
     </div>`
           : ''
     }
+
+    <div class="card">
+      <h2>Appearance</h2>
+      <div class="theme-tabs">
+        <button class="theme-tab ${themeMode === 'midnight' ? 'active' : ''}" data-theme-opt="midnight">Midnight</button>
+        <button class="theme-tab ${themeMode === 'oled' ? 'active' : ''}" data-theme-opt="oled">OLED Black</button>
+        <button class="theme-tab ${themeMode === 'light' ? 'active' : ''}" data-theme-opt="light">Light</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <h2 class="grow">App Lock & Hidden Folders</h2>
+        ${state.security?.appLockEnabled ? `<small class="green" style="font-weight:600">PIN On</small>` : ''}
+      </div>
+      <p>Protect MeghSilo with a 4-digit PIN and hide private folders from the file browser and search.</p>
+      <div class="row wrap">
+        ${
+          state.security?.appLockEnabled
+            ? `<button class="btn secondary grow" id="btnLockNow">${icons.lock} Lock Now</button>
+               <button class="btn secondary" id="btnChangePin">Change PIN</button>
+               <button class="btn danger" id="btnDisablePin">Turn Off</button>`
+            : `<button class="btn primary full" id="btnEnablePin">${icons.shield} Set 4-Digit App Lock PIN</button>`
+        }
+      </div>
+      <hr style="border:0;border-top:1px solid var(--border);margin:2px 0" />
+      <div class="row">
+        <div class="grow">
+          <b style="font-size:13.5px">Hidden Folders (${(state.security?.hiddenFolders || []).length})</b>
+          <div class="muted" style="font-size:12px">${state.security?.hiddenUnlocked ? 'Currently visible in Files tab.' : 'Long/tap ⋮ on any folder to hide it.'}</div>
+        </div>
+        ${
+          (state.security?.hiddenFolders || []).length
+            ? `<button class="btn small ${state.security?.hiddenUnlocked ? 'secondary' : 'primary'}" id="btnToggleHidden">${state.security?.hiddenUnlocked ? 'Hide Again' : 'Show Hidden'}</button>`
+            : ''
+        }
+      </div>
+    </div>
 
     <div class="card">
       <h2>Account</h2>
@@ -763,7 +836,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>About MeghSilo</h2>
-      <p>Version 0.4.4 · Personal cloud drive powered by Telegram.<br/>Not affiliated with Telegram.</p>
+      <p>Version 0.5.0 · Personal cloud drive powered by Telegram.<br/>Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }
@@ -799,6 +872,7 @@ function renderModal() {
           ${isFile ? `<button class="sheet-action" id="actShare">${icons.share} Share</button>` : ''}
           <button class="sheet-action" id="actRename">${icons.edit} Rename</button>
           <button class="sheet-action" id="actMove">${icons.move} Move to Folder</button>
+          ${!isFile ? `<button class="sheet-action" id="actToggleHide">${engine.isHidden(n.path) ? `${icons.eye} Unhide Folder` : `${icons.eyeOff} Hide Folder`}</button>` : ''}
           <button class="sheet-action danger" id="actDelete">${icons.trash} Delete</button>
         </div>
       </div>
@@ -968,7 +1042,7 @@ function computeRenderSig() {
   const base = `${s.status}|${s.connecting}|${s.offline}|${activeTab}|${!!modal}|${modal?.kind || ''}|${busyFlag}|${s.updater?.showBanner}|${s.updater?.downloading}|${s.updater?.progress?.pct || 0}|${s.updater?.needPermission}|${s.updater?.lastError || ''}`;
   if (s.status !== 'connected') return base + `|${loginMode}|${!!s.qr?.dataUrl}|${s.apiSource}`;
   if (activeTab === 'files') {
-    return `${base}|${currentPath}|${searchQuery}|${viewMode}|${sortMode}|${s.stats?.files || 0}|${s.stats?.dirs || 0}|${s.stats?.bytes || 0}|${s.crypto?.needsPassword}|${s.user?.name || ''}|${s.channel?.title || ''}`;
+    return `${base}|${currentPath}|${searchQuery}|${viewMode}|${sortMode}|${themeMode}|${s.security?.hiddenUnlocked}|${(s.security?.hiddenFolders || []).join(',')}|${s.stats?.files || 0}|${s.stats?.dirs || 0}|${s.stats?.bytes || 0}|${s.crypto?.needsPassword}|${s.user?.name || ''}|${s.channel?.title || ''}`;
   }
   if (activeTab === 'transfers') {
     const tx = (s.transfers || []).map((t) => `${t.id}:${t.status}:${t.done}:${t.total}`).join(',');
@@ -979,7 +1053,7 @@ function computeRenderSig() {
     return `${base}|${s.sync?.running}|${s.sync?.lastSync}|${s.sync?.lastCheck}|${s.sync?.progress?.added || 0}|${s.sync?.selectedChats}|${(s.sync?.folders || []).length}|${mb.running}|${mb.enabled}|${mb.wifiOnly}|${mb.includeVideos}|${mb.backedUpCount}|${(mb.albumIds || []).join(',')}|${(mb.albums || []).length}|${mb.progress?.done || 0}|${mb.progress?.total || 0}|${mb.progress?.currentName || ''}|${mb.lastStatus || ''}|${cachedChats ? cachedChats.length : -1}`;
   }
   // settings
-  return `${base}|${s.user?.name || ''}|${s.channel?.title || ''}|${s.stats?.bytes || 0}|${s.cache?.bytes || 0}|${s.cache?.count || 0}|${s.crypto?.enabled}|${s.crypto?.unlocked}|${s.crypto?.exists}|${s.updater?.checking}|${s.updater?.lastCheck}|${s.updater?.available?.tag || ''}|${(s.log || []).length}`;
+  return `${base}|${themeMode}|${s.security?.appLockEnabled}|${s.security?.hiddenUnlocked}|${(s.security?.hiddenFolders || []).length}|${s.user?.name || ''}|${s.channel?.title || ''}|${s.stats?.bytes || 0}|${s.cache?.bytes || 0}|${s.cache?.count || 0}|${s.crypto?.enabled}|${s.crypto?.unlocked}|${s.crypto?.exists}|${s.updater?.checking}|${s.updater?.lastCheck}|${s.updater?.available?.tag || ''}|${(s.log || []).length}`;
 }
 
 function updateLiveIndicators() {
@@ -1538,6 +1612,100 @@ function bindEvents() {
     else toast('You are on the latest version.');
   });
 
+  // Appearance Themes
+  document.querySelectorAll('[data-theme-opt]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      applyTheme(btn.dataset.themeOpt);
+      render(true);
+    })
+  );
+
+  // App Lock & Hidden Folders
+  on('btnEnablePin', 'click', () => {
+    pinPad.open({
+      mode: 'setup',
+      title: 'Create App Lock PIN',
+      subtitle: 'Enter a 4-digit PIN to protect MeghSilo',
+      onComplete: async (pin) => {
+        await engine.setAppLockPin(pin);
+        toast('App Lock PIN enabled.');
+      },
+    });
+  });
+  on('btnLockNow', 'click', () => {
+    engine.lockApp();
+    showAppLockIfNeeded();
+  });
+  on('btnChangePin', 'click', () => {
+    pinPad.open({
+      mode: 'verify',
+      title: 'Current PIN',
+      subtitle: 'Verify your current PIN to change it',
+      onVerify: (pin) => {
+        if (!engine.verifyAppLockPin(pin)) return false;
+        setTimeout(() => {
+          pinPad.open({
+            mode: 'setup',
+            title: 'New PIN',
+            subtitle: 'Choose a new 4-digit PIN',
+            onComplete: async (newPin) => {
+              await engine.setAppLockPin(newPin);
+              toast('PIN updated.');
+            },
+          });
+        }, 60);
+        return true;
+      },
+    });
+  });
+  on('btnDisablePin', 'click', () => {
+    pinPad.open({
+      mode: 'verify',
+      title: 'Disable App Lock',
+      subtitle: 'Enter your PIN to turn off App Lock',
+      onVerify: (pin) => {
+        if (!engine.verifyAppLockPin(pin)) return false;
+        engine.disableAppLock().then(() => toast('App Lock turned off.'));
+        return true;
+      },
+    });
+  });
+  on('btnToggleHidden', 'click', () => {
+    if (state.security?.hiddenUnlocked) {
+      engine.setHiddenUnlocked(false);
+      toast('Hidden folders locked again.');
+      return;
+    }
+    if (!state.security?.appLockEnabled) {
+      pinPad.open({
+        mode: 'setup',
+        title: 'Set PIN for Hidden Vault',
+        subtitle: 'Create a 4-digit PIN to protect hidden folders',
+        onComplete: async (pin) => {
+          await engine.setAppLockPin(pin);
+          engine.setHiddenUnlocked(true);
+          activeTab = 'files';
+          render(true);
+          toast('Hidden folders revealed.');
+        },
+      });
+      return;
+    }
+    pinPad.open({
+      mode: 'verify',
+      title: 'Unlock Hidden Folders',
+      subtitle: 'Enter your 4-digit PIN',
+      onVerify: (pin) => {
+        if (!engine.verifyAppLockPin(pin)) return false;
+        engine.setHiddenUnlocked(true);
+        activeTab = 'files';
+        render(true);
+        toast('Hidden folders revealed.');
+        return true;
+      },
+    });
+  });
+
   // Settings
   on('btnOpenKey', 'click', () => {
     modal = { kind: 'apikey' };
@@ -1678,6 +1846,26 @@ function bindEvents() {
       toast(e.message, true);
     }
   });
+  on('actToggleHide', 'click', async () => {
+    if (!mNode) return;
+    closeModal();
+    const currentlyHidden = engine.isHidden(mNode.path);
+    if (!currentlyHidden && !state.security?.appLockEnabled) {
+      pinPad.open({
+        mode: 'setup',
+        title: 'Set PIN to Hide Folder',
+        subtitle: 'Create a 4-digit PIN to lock hidden folders',
+        onComplete: async (pin) => {
+          await engine.setAppLockPin(pin);
+          await engine.toggleHideFolder(mNode.path);
+          toast('Folder hidden & protected with PIN.');
+        },
+      });
+      return;
+    }
+    const hid = await engine.toggleHideFolder(mNode.path);
+    toast(hid ? 'Folder hidden. View it in Settings → Hidden Folders.' : 'Folder unhidden.');
+  });
   on('actDelete', 'click', async () => {
     if (!mNode) return;
     const isTop = norm(mNode.path).split('/').length === 2 && mNode.type === 'dir';
@@ -1730,13 +1918,27 @@ function bindEvents() {
 }
 
 export async function startApp() {
-  await initNativeUI(handleHardwareBack, () => {
-    // Returning to the app from Camera/Gallery: automatically check & back up new photos!
-    if (state.status === 'connected' && engine.mediaBackup.settings.enabled) {
-      engine.mediaBackup.scheduleAutoRun(1000);
+  applyTheme(themeMode);
+  await initNativeUI(
+    handleHardwareBack,
+    () => {
+      // Returning to app from background: re-lock after >15s if App Lock is enabled
+      if (pausedAt && Date.now() - pausedAt > 15000) {
+        engine.lockApp();
+        showAppLockIfNeeded();
+      }
+      pausedAt = 0;
+      if (state.status === 'connected' && engine.mediaBackup.settings.enabled) {
+        engine.mediaBackup.scheduleAutoRun(1000);
+      }
+      engine.updater.check({ force: false }).catch(() => {});
+    },
+    () => {
+      pausedAt = Date.now();
     }
-    engine.updater.check({ force: false }).catch(() => {});
-  });
+  );
   render();
+  showAppLockIfNeeded();
   await engine.init();
+  showAppLockIfNeeded();
 }

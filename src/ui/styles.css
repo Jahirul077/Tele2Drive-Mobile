@@ -1,4 +1,5 @@
-:root {
+:root,
+html[data-theme="midnight"] {
   --bg: #0e1621;
   --panel: #17212b;
   --panel2: #1f2d3a;
@@ -12,6 +13,34 @@
   --amber: #ffc94d;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+html[data-theme="oled"] {
+  --bg: #000000;
+  --panel: #0c1015;
+  --panel2: #141b22;
+  --border: #1e2833;
+  --text: #f1f6fb;
+  --muted: #7f94a8;
+  --blue: #2aabee;
+  --blue-light: #5ec2ff;
+  --green: #46e07f;
+  --red: #ff5c7a;
+  --amber: #ffc94d;
+}
+
+html[data-theme="light"] {
+  --bg: #f1f5f9;
+  --panel: #ffffff;
+  --panel2: #e7eef6;
+  --border: #d5e0ec;
+  --text: #0f1c2b;
+  --muted: #5a7086;
+  --blue: #1890d5;
+  --blue-light: #0f72ae;
+  --green: #16a34a;
+  --red: #e11d48;
+  --amber: #d97706;
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -966,6 +995,109 @@ button, .file-item, .grid-tile, .crumb, .nav-btn, .sheet-action {
   justify-content: center;
   z-index: 30;
 }
+
+/* 3-way Theme Picker */
+.theme-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  background: var(--bg);
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+}
+.theme-tab {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 9px 6px;
+  border-radius: 9px;
+  font: 600 13px inherit;
+  cursor: pointer;
+}
+.theme-tab.active {
+  background: var(--panel);
+  color: var(--blue);
+  box-shadow: 0 1px 6px #00000022, inset 0 0 0 1px #2aabee55;
+}
+
+/* Hidden folder badge */
+.badge-hidden {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--blue-light);
+  font-size: 11px;
+}
+.badge-hidden svg { width: 11px; height: 11px; }
+
+/* Full-screen PIN App Lock Overlay */
+.lock-screen {
+  position: fixed;
+  inset: 0;
+  background: var(--bg);
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: calc(20px + var(--safe-top)) 24px calc(24px + var(--safe-bottom));
+  gap: 18px;
+}
+.lock-logo {
+  width: 68px;
+  height: 68px;
+  border-radius: 18px;
+  box-shadow: 0 10px 28px #00000044;
+}
+.lock-title { font-size: 20px; font-weight: 700; margin: 0; color: var(--text); }
+.lock-sub { font-size: 13px; color: var(--muted); margin: -10px 0 0; text-align: center; }
+.lock-err { font-size: 12.5px; color: var(--red); min-height: 18px; margin: -6px 0 0; }
+.pin-dots {
+  display: flex;
+  gap: 16px;
+  margin: 6px 0;
+}
+.pin-dot {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid var(--muted);
+  transition: background 0.12s, border-color 0.12s, transform 0.12s;
+}
+.pin-dot.filled {
+  background: var(--blue);
+  border-color: var(--blue);
+  transform: scale(1.12);
+}
+@keyframes shakeX {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-10px); }
+  40%, 80% { transform: translateX(10px); }
+}
+.pin-dots.shake { animation: shakeX 0.34s ease; }
+.keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 72px);
+  gap: 14px 22px;
+  margin-top: 6px;
+}
+.key-btn {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font: 600 24px inherit;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.1s, transform 0.08s;
+}
+.key-btn:active { background: var(--panel2); transform: scale(0.94); }
+.key-btn.ghost { background: transparent; border-color: transparent; font-size: 13px; color: var(--muted); }
 
 /* Storage Breakdown Card */
 .storage-hero {
