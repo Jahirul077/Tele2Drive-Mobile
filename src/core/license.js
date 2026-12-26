@@ -148,6 +148,7 @@ export class LicenseManager {
     const srv = this.serverUrl();
     return {
       active: ev.active,
+      isAdmin: !!(ev.active && lic?.isAdmin),
       reason: ev.reason,
       code: lic?.code || '',
       maskedCode: lic?.code ? maskCode(lic.code) : '',
@@ -200,11 +201,13 @@ export class LicenseManager {
           const cur = this.e.config?.license;
           if (!cur) return;
           if (data.ok) {
-            const changed = data.expiresAt !== cur.expiresAt || cur.status !== 'active';
+            const nextAdmin = data.isAdmin !== undefined ? !!data.isAdmin : !!cur.isAdmin;
+            const changed = data.expiresAt !== cur.expiresAt || cur.status !== 'active' || nextAdmin !== !!cur.isAdmin;
             this.e.config.license = {
               ...cur,
               expiresAt: data.expiresAt ?? cur.expiresAt,
               plan: data.plan || cur.plan,
+              isAdmin: nextAdmin,
               status: 'active',
               lastVerifiedAt: Date.now(),
             };
@@ -269,7 +272,7 @@ export class LicenseManager {
           deviceId: this.deviceId,
           deviceName: this.deviceName,
           platform: this.platform,
-          appVersion: this.e.updater?.currentVersion || '0.6.2',
+          appVersion: this.e.updater?.currentVersion || '0.8.1',
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -282,6 +285,7 @@ export class LicenseManager {
       this.e.config.license = {
         code: data.code,
         deviceId: this.deviceId,
+        isAdmin: !!data.isAdmin,
         activatedAt: data.activatedAt,
         expiresAt: data.expiresAt,
         plan: data.plan || '1-Year License',
@@ -327,7 +331,7 @@ export class LicenseManager {
           deviceId: this.deviceId,
           deviceName: this.deviceName,
           platform: this.platform,
-          appVersion: this.e.updater?.currentVersion || '0.6.2',
+          appVersion: this.e.updater?.currentVersion || '0.8.1',
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -336,6 +340,7 @@ export class LicenseManager {
           ...lic,
           code: data.code || lic.code,
           deviceId: this.deviceId,
+          isAdmin: !!data.isAdmin,
           activatedAt: data.activatedAt || lic.activatedAt,
           expiresAt: data.expiresAt || lic.expiresAt,
           plan: data.plan || lic.plan,

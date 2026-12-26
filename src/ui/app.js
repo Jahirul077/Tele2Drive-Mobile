@@ -861,7 +861,7 @@ function renderSettingsTab() {
           ? `<div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.8.0')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.8.1')}</small>
       </div>
       <p>
         ${
@@ -1030,9 +1030,25 @@ function renderSettingsTab() {
       <button class="btn secondary full" id="btnClearCache">Clear Preview Cache</button>
     </div>
 
+    ${
+      state.license?.isAdmin
+        ? `<div class="card">
+             <div class="row">
+               <h2 class="grow">Admin Panel</h2>
+               <small class="green" style="font-weight:600">Private</small>
+             </div>
+             <p>Manage users, approve bKash/Nagad orders, ON/OFF codes, reset passwords &amp; open Google Sheet directly from your phone.</p>
+             <div class="row">
+               <button class="btn primary grow" id="btnOpenAdminPanel" type="button">${icons.shield} Open Admin Panel</button>
+               <button class="btn secondary" id="btnOpenAdminExt" type="button">Browser ↗</button>
+             </div>
+           </div>`
+        : ''
+    }
+
     <div class="card">
       <h2>About MeghSilo</h2>
-      <p>Version 0.8.0${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
+      <p>Version 0.8.1${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }
@@ -1268,6 +1284,21 @@ function renderModal() {
             <button class="btn primary grow" id="btnConfirmBgOn" type="button">Turn On</button>
           </div>
         </div>
+      </div>
+    `;
+  }
+
+  if (modal.kind === 'admin-panel') {
+    const adminUrl = `${(state.license?.serverUrl || 'https://meghsilo-license.onrender.com').replace(/\/+$/, '')}/admin`;
+    return `
+      <div style="position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;background:var(--bg)">
+        <div style="display:flex;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top)) 10px 8px;background:var(--panel);border-bottom:1px solid var(--border)">
+          <button class="icon-btn" id="btnModalCancel" aria-label="Back">${icons.back}</button>
+          <b class="grow" style="font-size:15px">Admin Panel</b>
+          <button class="btn small secondary" id="btnReloadAdminFrame" type="button">${icons.sync}</button>
+          <a class="btn small secondary" href="${esc(adminUrl)}" target="_blank" rel="noopener" style="text-decoration:none">Browser ↗</a>
+        </div>
+        <iframe id="adminPanelFrame" src="${esc(adminUrl)}" style="flex:1;width:100%;border:0;background:#0e1621" allow="clipboard-read; clipboard-write"></iframe>
       </div>
     `;
   }
@@ -1573,7 +1604,7 @@ function computeContentSig() {
     return `${base}|${s.sync?.running}|${s.sync?.lastSync}|${s.sync?.lastCheck}|${s.sync?.progress?.added || 0}|${s.sync?.selectedChats}|${(s.sync?.folders || []).length}|${isEditingAlbums}|${[...draftAlbumIds].join(',')}|${mb.running}|${mb.enabled}|${mb.paused}|${mb.backgroundSync}|${mb.wifiOnly}|${mb.includeVideos}|${mb.backedUpCount}|${(mb.albumIds || []).join(',')}|${(mb.albums || []).length}|${mb.progress?.done || 0}|${mb.progress?.total || 0}|${mb.progress?.currentName || ''}|${mb.lastStatus || ''}|${cachedChats ? cachedChats.length : -1}`;
   }
   // settings
-  return `${base}|${themeMode}|${s.mediaBackup?.backgroundSync}|${s.security?.appLockEnabled}|${s.security?.hiddenUnlocked}|${(s.security?.hiddenFolders || []).length}|${s.user?.name || ''}|${s.channel?.title || ''}|${s.stats?.bytes || 0}|${s.cache?.bytes || 0}|${s.cache?.count || 0}|${s.crypto?.enabled}|${s.crypto?.unlocked}|${s.crypto?.exists}|${s.updater?.checking}|${s.updater?.lastCheck}|${s.updater?.available?.tag || ''}|${(s.log || []).length}`;
+  return `${base}|${themeMode}|${s.license?.isAdmin}|${s.mediaBackup?.backgroundSync}|${s.security?.appLockEnabled}|${s.security?.hiddenUnlocked}|${(s.security?.hiddenFolders || []).length}|${s.user?.name || ''}|${s.channel?.title || ''}|${s.stats?.bytes || 0}|${s.cache?.bytes || 0}|${s.cache?.count || 0}|${s.crypto?.enabled}|${s.crypto?.unlocked}|${s.crypto?.exists}|${s.updater?.checking}|${s.updater?.lastCheck}|${s.updater?.available?.tag || ''}|${(s.log || []).length}`;
 }
 
 function computeRenderSig() {
@@ -2175,6 +2206,14 @@ function bindEvents({ contentOnly = false, modalOnly = false } = {}) {
     toast('Resuming — scanning for new files...');
     engine.mediaBackup.resume().catch((err) => toast(err.message, true));
   });
+  on('btnOpenAdminPanel', 'click', () => {
+    modal = { kind: 'admin-panel' };
+    render();
+  });
+  on('btnOpenAdminExt', 'click', () => {
+    const url = `${(state.license?.serverUrl || 'https://meghsilo-license.onrender.com').replace(/\/+$/, '')}/admin`;
+    window.open(url, '_blank', 'noopener');
+  });
   on('btnClearCache', 'click', async () => {
     await engine.clearCache();
     toast('Preview cache cleared.');
@@ -2664,6 +2703,10 @@ function bindEvents({ contentOnly = false, modalOnly = false } = {}) {
     modal.draftIds = new Set();
     document.querySelectorAll('[data-draft-album]').forEach((cb) => { cb.checked = false; });
     updateDraftCount();
+  });
+  on('btnReloadAdminFrame', 'click', () => {
+    const fr = document.getElementById('adminPanelFrame');
+    if (fr) fr.src = fr.src;
   });
   on('btnConfirmBgOn', 'click', async () => {
     closeModal();

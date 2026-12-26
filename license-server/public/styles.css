@@ -260,3 +260,24 @@ th { color: var(--muted); font-weight: 600; white-space: nowrap; }
 }
 .kv span { display: block; font-size: 11px; color: var(--muted); }
 .kv b { font-size: 13px; color: var(--text); word-break: break-word; }
+
+/* Mobile-friendly Admin Panel & Website */
+.table-wrap { -webkit-overflow-scrolling: touch; }
+@media (max-width: 720px) {
+  .wrap { padding: 12px 10px 40px; }
+  .nav { flex-direction: column; align-items: stretch; gap: 10px; }
+  .nav .row { flex-wrap: wrap; gap: 6px; }
+  .stats { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .stat { padding: 10px 12px; }
+  .stat b { font-size: 18px; }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 4px; }
+  .tab { white-space: nowrap; flex-shrink: 0; padding: 8px 12px; }
+  .card { padding: 14px; }
+  .btn, .btn.small { min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
+  form .row { flex-direction: column; align-items: stretch; }
+  form .row > input, form .row > select, form .row > button { width: 100% !important; min-width: 0 !important; }
+  .filter-bar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .filter-bar input, .filter-bar select { width: 100% !important; }
+  .modal-card { padding: 14px; max-height: 92vh; }
+  .kv-grid { grid-template-columns: 1fr 1fr; }
+}
