@@ -166,11 +166,20 @@
       document.getElementById('payAmount').textContent = `৳${currentPrice}`;
       document.getElementById('payDuration').textContent = days >= 360 ? '1 Year · 1 Device' : `${days} Days · 1 Device`;
       document.getElementById('btnSubmitOrder').textContent = `Submit ৳${currentPrice} Payment Order`;
-      document.getElementById('payMethods').innerHTML = [
-        cfg.bkash ? `<div class="pay-row"><span class="pay-tag bkash">bKash</span><span class="grow mono">${esc(cfg.bkash)}</span><span class="badge active">৳${currentPrice}</span></div>` : '',
-        cfg.nagad ? `<div class="pay-row"><span class="pay-tag nagad">Nagad</span><span class="grow mono">${esc(cfg.nagad)}</span><span class="badge active">৳${currentPrice}</span></div>` : '',
-        cfg.rocket ? `<div class="pay-row"><span class="pay-tag rocket">Rocket</span><span class="grow mono">${esc(cfg.rocket)}</span><span class="badge active">৳${currentPrice}</span></div>` : '',
-      ].join('');
+      const methods = [];
+      if (cfg.bkashEnabled !== false && cfg.bkash) methods.push({ name: 'bKash', cls: 'bkash', val: cfg.bkash });
+      if (cfg.nagadEnabled !== false && cfg.nagad) methods.push({ name: 'Nagad', cls: 'nagad', val: cfg.nagad });
+      if (cfg.rocketEnabled && cfg.rocket) methods.push({ name: 'Rocket', cls: 'rocket', val: cfg.rocket });
+      document.getElementById('payMethods').innerHTML = methods.length
+        ? methods.map((m) => `<div class="pay-row"><span class="pay-tag ${m.cls}">${m.name}</span><span class="grow mono">${esc(m.val)}</span><span class="badge active">৳${currentPrice}</span></div>`).join('')
+        : `<div class="notice err">Payments are temporarily paused. Please contact support.</div>`;
+      const sel = document.getElementById('ordMethod');
+      const submitBtn = document.getElementById('btnSubmitOrder');
+      if (sel) {
+        sel.innerHTML = methods.map((m) => `<option value="${m.name}">${m.name}</option>`).join('');
+        sel.disabled = !methods.length;
+      }
+      if (submitBtn) submitBtn.disabled = !methods.length;
     }
 
     function setLoggedInUi(on, isApproved = false) {

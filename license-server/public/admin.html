@@ -217,11 +217,28 @@
               <label class="field grow">Price Label <input id="setPriceLabel" /></label>
               <label class="field grow">Default Days <input id="setDays" type="number" /></label>
             </div>
-            <label class="field">bKash Number <input id="setBkash" /></label>
-            <label class="field">Nagad Number <input id="setNagad" /></label>
-            <label class="field">Rocket Number (optional) <input id="setRocket" /></label>
+            <div class="row" style="align-items:flex-end">
+              <label class="field grow">bKash Number <input id="setBkash" /></label>
+              <label class="row" style="gap:6px;padding-bottom:10px;white-space:nowrap;cursor:pointer">
+                <input id="setBkashEnabled" type="checkbox" style="width:18px;height:18px" /> <b>ON</b>
+              </label>
+            </div>
+            <div class="row" style="align-items:flex-end">
+              <label class="field grow">Nagad Number <input id="setNagad" /></label>
+              <label class="row" style="gap:6px;padding-bottom:10px;white-space:nowrap;cursor:pointer">
+                <input id="setNagadEnabled" type="checkbox" style="width:18px;height:18px" /> <b>ON</b>
+              </label>
+            </div>
+            <div class="row" style="align-items:flex-end">
+              <label class="field grow">Rocket Number (optional) <input id="setRocket" /></label>
+              <label class="row" style="gap:6px;padding-bottom:10px;white-space:nowrap;cursor:pointer">
+                <input id="setRocketEnabled" type="checkbox" style="width:18px;height:18px" /> <b>ON</b>
+              </label>
+            </div>
             <label class="field">Support Link (Telegram/WhatsApp) <input id="setSupport" /></label>
-            <label class="field">APK Download URL <input id="setApk" /></label>
+            <label class="field">APK Download Source URL (users automatically download as <b>MeghSilo.apk</b>)
+              <input id="setApk" />
+            </label>
             <label class="field">iPhone Web App URL <input id="setPwa" /></label>
             <label class="field">Google Sheet / Excel URL (admin shortcut only — optional)
               <input id="setSheetViewUrl" placeholder="https://docs.google.com/spreadsheets/d/..." />
@@ -392,8 +409,11 @@
       document.getElementById('genAmount').value = s.priceBdt ?? 500;
       document.getElementById('genDays').value = s.durationDays ?? 365;
       document.getElementById('setBkash').value = s.bkash || '';
+      document.getElementById('setBkashEnabled').checked = s.bkashEnabled !== false;
       document.getElementById('setNagad').value = s.nagad || '';
+      document.getElementById('setNagadEnabled').checked = s.nagadEnabled !== false;
       document.getElementById('setRocket').value = s.rocket || '';
+      document.getElementById('setRocketEnabled').checked = !!s.rocketEnabled;
       document.getElementById('setSupport').value = s.supportUrl || '';
       document.getElementById('setApk').value = s.apkUrl || '';
       document.getElementById('setPwa').value = s.pwaUrl || '';
@@ -749,8 +769,11 @@
             priceLabel: document.getElementById('setPriceLabel').value.trim(),
             durationDays: Number(document.getElementById('setDays').value) || 365,
             bkash: document.getElementById('setBkash').value.trim(),
+            bkashEnabled: document.getElementById('setBkashEnabled').checked,
             nagad: document.getElementById('setNagad').value.trim(),
+            nagadEnabled: document.getElementById('setNagadEnabled').checked,
             rocket: document.getElementById('setRocket').value.trim(),
+            rocketEnabled: document.getElementById('setRocketEnabled').checked,
             supportUrl: document.getElementById('setSupport').value.trim(),
             apkUrl: document.getElementById('setApk').value.trim(),
             pwaUrl: document.getElementById('setPwa').value.trim(),

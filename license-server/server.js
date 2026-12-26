@@ -8,6 +8,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -147,8 +148,11 @@ function defaultDb() {
       priceLabel: '৳500 / year',
       durationDays: 365,
       bkash: '01XXXXXXXXX (Send Money)',
+      bkashEnabled: true,
       nagad: '01XXXXXXXXX (Send Money)',
+      nagadEnabled: true,
       rocket: '',
+      rocketEnabled: false,
       supportUrl: 'https://t.me/YourUsername',
       apkUrl: 'https://github.com/Jahirul077/Tele2Drive-Mobile/releases/latest/download/Tele2Drive-Mobile.apk',
       pwaUrl: 'https://jahirul077.github.io/Tele2Drive-Mobile/',
@@ -824,10 +828,11 @@ function buildUserAccountPayload(user) {
       };
     });
   const hasApproved = orders.some((o) => o.status === 'approved' && o.code);
+  const dlToken = hasApproved ? createSignedToken({ role: 'dl', uid: user.id }, 2 * 60 * 60 * 1000) : '';
   return {
     user: { id: user.id, name: user.name, phone: user.phone, email: user.email || '', createdAt: user.createdAt },
     hasApproved,
-    apkUrl: hasApproved ? db.settings.apkUrl : null,
+    apkUrl: hasApproved && db.settings.apkUrl ? `/download/MeghSilo.apk?t=${encodeURIComponent(dlToken)}` : null,
     pwaUrl: hasApproved ? db.settings.pwaUrl : null,
     orders,
   };
@@ -1116,16 +1121,52 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && pathname === '/api/health') {
       return sendJson(res, 200, { ok: true, time: new Date().toISOString(), storage: getStorageStatus() });
     }
+    if (req.method === 'GET' && pathname === '/download/MeghSilo.apk') {
+      const tok = String(parsedUrl.searchParams.get('t') || '').trim();
+      const data = verifySignedToken(tok, 'dl');
+      if (!data) {
+        return sendJson(res, 403, { error: 'Download link expired or unauthorized. Please sign in to My Account.' });
+      }
+      const upstreamUrl = String(db.settings.apkUrl || '').trim();
+      if (!/^https:\/\//i.test(upstreamUrl)) {
+        return sendJson(res, 404, { error: 'APK download source is not configured.' });
+      }
+      try {
+        const up = await fetch(upstreamUrl, { redirect: 'follow' });
+        if (!up.ok || !up.body) {
+          return sendJson(res, 502, { error: `APK download failed (HTTP ${up.status}).` });
+        }
+        const headers = {
+          'Content-Type': 'application/vnd.android.package-archive',
+          'Content-Disposition': 'attachment; filename="MeghSilo.apk"',
+          'Cache-Control': 'no-store',
+        };
+        const len = up.headers.get('content-length');
+        if (len) headers['Content-Length'] = len;
+        res.writeHead(200, headers);
+        Readable.fromWeb(up.body).pipe(res);
+        return;
+      } catch (e) {
+        return sendJson(res, 502, { error: `Could not stream APK: ${e.message}` });
+      }
+    }
+
     if (req.method === 'GET' && pathname === '/api/config') {
       // Never expose APK / PWA download URLs or admin routes publicly before payment approval!
+      const bkashOn = db.settings.bkashEnabled !== false && !!String(db.settings.bkash || '').trim();
+      const nagadOn = db.settings.nagadEnabled !== false && !!String(db.settings.nagad || '').trim();
+      const rocketOn = !!db.settings.rocketEnabled && !!String(db.settings.rocket || '').trim();
       return sendJson(res, 200, {
         appName: db.settings.appName,
         priceBdt: db.settings.priceBdt,
         priceLabel: db.settings.priceLabel,
         durationDays: db.settings.durationDays,
-        bkash: db.settings.bkash,
-        nagad: db.settings.nagad,
-        rocket: db.settings.rocket,
+        bkash: bkashOn ? db.settings.bkash : '',
+        bkashEnabled: bkashOn,
+        nagad: nagadOn ? db.settings.nagad : '',
+        nagadEnabled: nagadOn,
+        rocket: rocketOn ? db.settings.rocket : '',
+        rocketEnabled: rocketOn,
         supportUrl: db.settings.supportUrl,
       });
     }
@@ -1268,7 +1309,15 @@ const server = http.createServer(async (req, res) => {
       const senderPhone = normalizePhone(body.senderPhone || user.phone);
       const trxId = String(body.trxId || '').trim().toUpperCase();
       if (!['bKash', 'Nagad', 'Rocket'].includes(method)) {
-        return sendJson(res, 400, { error: 'Select bKash, Nagad, or Rocket.' });
+        return sendJson(res, 400, { error: 'Select an active payment method.' });
+      }
+      const methodEnabled = method === 'bKash'
+        ? db.settings.bkashEnabled !== false && !!String(db.settings.bkash || '').trim()
+        : method === 'Nagad'
+          ? db.settings.nagadEnabled !== false && !!String(db.settings.nagad || '').trim()
+          : !!db.settings.rocketEnabled && !!String(db.settings.rocket || '').trim();
+      if (!methodEnabled) {
+        return sendJson(res, 400, { error: `${method} payment is currently turned off. Choose another active method.` });
       }
       if (!isValidBdPhone(senderPhone)) {
         return sendJson(res, 400, { error: 'Enter a valid 11-digit payment sender number (01XXXXXXXXX).' });
@@ -1548,7 +1597,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'PATCH' && pathname === '/api/admin/settings') {
         const body = await readJsonBody(req);
         const prevAdminCode = getAdminMasterCode();
-        const allowed = ['priceBdt', 'priceLabel', 'durationDays', 'bkash', 'nagad', 'rocket', 'supportUrl', 'apkUrl', 'pwaUrl', 'sheetViewUrl'];
+        const allowed = ['priceBdt', 'priceLabel', 'durationDays', 'bkash', 'bkashEnabled', 'nagad', 'nagadEnabled', 'rocket', 'rocketEnabled', 'supportUrl', 'apkUrl', 'pwaUrl', 'sheetViewUrl'];
         for (const k of allowed) {
           if (body[k] === undefined) continue;
           if (k === 'priceBdt') {
@@ -1557,6 +1606,8 @@ const server = http.createServer(async (req, res) => {
           } else if (k === 'durationDays') {
             const n = Number(body[k]);
             db.settings[k] = Number.isFinite(n) && n >= 1 ? Math.round(n) : 365;
+          } else if (k === 'bkashEnabled' || k === 'nagadEnabled' || k === 'rocketEnabled') {
+            db.settings[k] = !!body[k];
           } else db.settings[k] = body[k];
         }
         if (body.adminCode !== undefined) {
