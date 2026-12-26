@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MeghSilo — Unlimited Private Cloud Drive</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="wrap">
+    <nav class="nav">
+      <div class="brand">
+        <div class="brand-badge">M</div>
+        <span>MeghSilo</span>
+      </div>
+      <div class="row">
+        <a class="btn secondary small" id="navApk" href="#">Download APK</a>
+        <a class="btn secondary small" id="navPwa" href="#">iPhone Web App</a>
+        <a class="btn secondary small" href="/admin">Admin</a>
+      </div>
+    </nav>
+
+    <section class="hero">
+      <span class="price-pill" id="heroPrice">৳500 / year</span>
+      <h1>Unlimited Cloud Drive &<br/>Private Group Memories</h1>
+      <p>Back up your photos & videos in 100% original quality, hide private folders with PIN lock, and share trip albums with friends. One Activation Code unlocks 1 device for 1 full year.</p>
+      <div class="row" style="justify-content:center">
+        <a class="btn primary" href="#buy">Buy 1-Year Activation Code</a>
+        <a class="btn secondary" href="#status">Check My Code</a>
+      </div>
+    </section>
+
+    <div class="grid" style="margin-bottom:18px">
+      <div class="card">
+        <h3>What You Get</h3>
+        <ul class="features">
+          <li>1-Year License (single-device locked, anti-share)</li>
+          <li>Original lossless photo & video auto-backup</li>
+          <li>Memories: private friend group albums</li>
+          <li>App Lock (4-digit PIN) & Hidden Folders</li>
+          <li>AES-256 optional encryption vault</li>
+          <li>Android APK + iPhone PWA access</li>
+        </ul>
+      </div>
+
+      <div class="card" id="buy">
+        <h2>Buy 1-Year License</h2>
+        <div class="amount-box">
+          <div>
+            <small>Total Payable Amount</small>
+            <b id="payAmount">৳500</b>
+          </div>
+          <span class="plan-tag" id="payDuration">1 Year · 1 Device</span>
+        </div>
+        <p>1) Send exact amount <b id="payAmountText">৳500</b> to any number below. 2) Submit your Transaction ID (TrxID). After approval, your Activation Code appears under <b>Check My Code</b>.</p>
+        <div class="stack" id="payMethods" style="margin-bottom:12px"></div>
+        <form id="orderForm" class="stack">
+          <label class="field">Full Name <input id="ordName" required placeholder="e.g. Full Name" /></label>
+          <label class="field">Phone Number <input id="ordPhone" required placeholder="01XXXXXXXXX" /></label>
+          <div class="row">
+            <label class="field grow">Payment Method
+              <select id="ordMethod">
+                <option value="bKash">bKash</option>
+                <option value="Nagad">Nagad</option>
+                <option value="Rocket">Rocket</option>
+              </select>
+            </label>
+            <label class="field grow">Transaction ID (TrxID) <input id="ordTrx" required placeholder="e.g. BL98XYZ123" /></label>
+          </div>
+          <button class="btn primary full" type="submit" id="btnSubmitOrder">Submit ৳500 Payment Order</button>
+        </form>
+        <div id="orderMsg" style="margin-top:10px"></div>
+      </div>
+    </div>
+
+    <div class="card" id="status">
+      <h2>Check Order Status & Get Your Activation Code</h2>
+      <p>Enter your Order ID, Transaction ID (TrxID), or Phone Number to see if your code is ready.</p>
+      <div class="row">
+        <input id="statusQuery" class="grow" placeholder="Order ID, TrxID, or 01XXXXXXXXX" />
+        <button class="btn primary" id="btnCheckStatus">Check Status</button>
+      </div>
+      <div id="statusResult" class="stack" style="margin-top:12px"></div>
+    </div>
+  </div>
+
+  <script>
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    let currentPrice = 500;
+    let orderStream = null;
+
+    function watchOrderLive(query) {
+      if (orderStream) { try { orderStream.close(); } catch {} orderStream = null; }
+      if (!query || typeof EventSource === 'undefined') return;
+      try {
+        orderStream = new EventSource('/api/orders/stream?query=' + encodeURIComponent(query));
+        orderStream.addEventListener('order', () => {
+          document.getElementById('btnCheckStatus').click();
+        });
+      } catch {}
+    }
+
+    async function loadConfig() {
+      const res = await fetch('/api/config');
+      const cfg = await res.json();
+      currentPrice = cfg.priceBdt || 500;
+      const days = cfg.durationDays || 365;
+      document.getElementById('heroPrice').textContent = cfg.priceLabel || `৳${currentPrice} / year`;
+      document.getElementById('payAmount').textContent = `৳${currentPrice}`;
+      document.getElementById('payAmountText').textContent = `৳${currentPrice}`;
+      document.getElementById('payDuration').textContent = days >= 360 ? '1 Year · 1 Device' : `${days} Days · 1 Device`;
+      document.getElementById('btnSubmitOrder').textContent = `Submit ৳${currentPrice} Payment Order`;
+      if (cfg.apkUrl) document.getElementById('navApk').href = cfg.apkUrl;
+      if (cfg.pwaUrl) document.getElementById('navPwa').href = cfg.pwaUrl;
+      const pm = document.getElementById('payMethods');
+      pm.innerHTML = [
+        cfg.bkash ? `<div class="pay-row"><span class="pay-tag bkash">bKash</span><span class="grow mono">${esc(cfg.bkash)}</span><span class="badge active">৳${currentPrice}</span></div>` : '',
+        cfg.nagad ? `<div class="pay-row"><span class="pay-tag nagad">Nagad</span><span class="grow mono">${esc(cfg.nagad)}</span><span class="badge active">৳${currentPrice}</span></div>` : '',
+        cfg.rocket ? `<div class="pay-row"><span class="pay-tag rocket">Rocket</span><span class="grow mono">${esc(cfg.rocket)}</span><span class="badge active">৳${currentPrice}</span></div>` : '',
+      ].join('');
+    }
+
+    document.getElementById('orderForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('btnSubmitOrder');
+      const msg = document.getElementById('orderMsg');
+      btn.disabled = true;
+      msg.innerHTML = '';
+      try {
+        const res = await fetch('/api/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: document.getElementById('ordName').value.trim(),
+            phone: document.getElementById('ordPhone').value.trim(),
+            method: document.getElementById('ordMethod').value,
+            trxId: document.getElementById('ordTrx').value.trim(),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Order failed');
+        msg.innerHTML = `<div class="notice ok">Order submitted for <b>৳${esc(data.order.amount)}</b>! Order ID: <b>${esc(data.order.id)}</b>. Once admin verifies TrxID <b>${esc(data.order.trxId)}</b>, your Activation Code will appear LIVE right below.</div>`;
+        document.getElementById('statusQuery').value = data.order.id;
+        watchOrderLive(data.order.id);
+        e.target.reset();
+      } catch (err) {
+        msg.innerHTML = `<div class="notice err">${esc(err.message)}</div>`;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById('btnCheckStatus').addEventListener('click', async () => {
+      const q = document.getElementById('statusQuery').value.trim();
+      const out = document.getElementById('statusResult');
+      if (!q) return;
+      watchOrderLive(q);
+      out.innerHTML = '<div class="muted">Checking...</div>';
+      try {
+        const res = await fetch('/api/orders/status?query=' + encodeURIComponent(q));
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Not found');
+        out.innerHTML = data.orders.map((o) => `
+          <div class="card" style="background:var(--bg)">
+            <div class="row" style="justify-content:space-between;margin-bottom:6px">
+              <b>${esc(o.id)} · ${esc(o.method)} · ৳${esc(o.amount)} (${esc(o.trxId)})</b>
+              <span class="badge ${esc(o.status)}">${esc(o.status.toUpperCase())}</span>
+            </div>
+            ${o.status === 'approved' && o.code
+              ? `<div class="code-box">${esc(o.code)}</div>
+                 <p class="muted" style="margin-top:8px;font-size:12.5px">Enter this code in MeghSilo before Telegram login. Works on <b>1 device only</b>.</p>`
+              : o.status === 'rejected'
+                ? `<div class="notice err">${esc(o.reason || 'Payment rejected')}</div>`
+                : `<div class="notice">Waiting for admin verification (৳${esc(o.amount)}). Check back shortly.</div>`
+            }
+          </div>
+        `).join('');
+      } catch (err) {
+        out.innerHTML = `<div class="notice err">${esc(err.message)}</div>`;
+      }
+    });
+
+    loadConfig().catch(() => {});
+  </script>
+</body>
+</html>

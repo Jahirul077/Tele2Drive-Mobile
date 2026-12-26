@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MeghSilo — User & Admin Panel</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="wrap">
+    <nav class="nav">
+      <div class="brand">
+        <div class="brand-badge">M</div>
+        <span>MeghSilo Admin</span>
+      </div>
+      <div class="row">
+        <span class="badge active hidden" id="liveBadge">● LIVE</span>
+        <a class="btn secondary small" href="/">Website</a>
+        <button class="btn secondary small hidden" id="btnExportCsv">Export CSV</button>
+        <button class="btn secondary small hidden" id="btnRefresh">Refresh</button>
+        <button class="btn danger small hidden" id="btnLogout">Logout</button>
+      </div>
+    </nav>
+
+    <!-- Login Card -->
+    <div id="loginView" class="card" style="max-width:400px;margin:60px auto">
+      <h2>Admin Sign In</h2>
+      <p>Manage 100s–1,000s of users, Activation Codes, expiry dates, device bindings, revenue & blocked share attempts.</p>
+      <form id="loginForm" class="stack">
+        <label class="field">Username <input id="inpUser" autocomplete="username" required /></label>
+        <label class="field">Password <input id="inpPass" type="password" autocomplete="current-password" required /></label>
+        <button class="btn primary full" type="submit">Sign In</button>
+      </form>
+      <div id="loginErr" style="margin-top:10px"></div>
+    </div>
+
+    <!-- Dashboard -->
+    <div id="dashView" class="hidden">
+      <div class="stats" id="statsGrid"></div>
+
+      <div class="tabs">
+        <button class="tab active" data-tab="codes">Users & Codes</button>
+        <button class="tab" data-tab="orders">Orders</button>
+        <button class="tab" data-tab="attempts">Blocked Attempts</button>
+        <button class="tab" data-tab="settings">Settings</button>
+      </div>
+
+      <!-- Users & Codes Tab -->
+      <div id="tab-codes" class="stack">
+        <div class="card">
+          <h3>Generate New User Code(s)</h3>
+          <form id="genForm" class="row">
+            <input id="genName" placeholder="Customer name" style="flex:1.2;min-width:150px" />
+            <input id="genPhone" placeholder="Phone" style="flex:1;min-width:130px" />
+            <input id="genAmount" type="number" min="0" value="500" placeholder="৳ Paid" style="width:90px" />
+            <input id="genDays" type="number" min="1" value="365" placeholder="Days" style="width:85px" />
+            <input id="genCount" type="number" min="1" max="50" value="1" placeholder="Qty" style="width:70px" />
+            <button class="btn primary" type="submit">+ Generate</button>
+          </form>
+          <div id="genResult" style="margin-top:10px"></div>
+        </div>
+
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:10px">
+            <h3 style="margin:0" id="usersHeading">All Users & Codes</h3>
+            <div class="row" style="gap:8px">
+              <select id="codeSort" style="width:auto;min-width:150px">
+                <option value="newest">Sort: Newest</option>
+                <option value="expiring">Sort: Expiring Soon</option>
+                <option value="lastSeen">Sort: Last Active</option>
+                <option value="blocked">Sort: Most Blocked</option>
+                <option value="name">Sort: Name A–Z</option>
+              </select>
+              <input id="codeSearch" placeholder="Search code, name, phone, TrxID, device..." style="width:250px;max-width:100%" />
+            </div>
+          </div>
+          <div class="pill-row" id="codeFilters">
+            <button class="pill active" data-filter="all">All</button>
+            <button class="pill" data-filter="active">Active</button>
+            <button class="pill" data-filter="unused">Not Installed</button>
+            <button class="pill" data-filter="expiring">Expiring ≤15d</button>
+            <button class="pill" data-filter="expired">Expired</button>
+            <button class="pill" data-filter="disabled">Disabled</button>
+            <button class="pill" data-filter="alerts">Multi-Device Alerts</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>User / Customer</th>
+                  <th>Activation Code</th>
+                  <th>Status</th>
+                  <th>Device & Last Seen</th>
+                  <th>Expiry</th>
+                  <th>Alerts</th>
+                  <th>Manage</th>
+                </tr>
+              </thead>
+              <tbody id="codesBody"></tbody>
+            </table>
+          </div>
+          <div class="pager" id="codesPager"></div>
+        </div>
+      </div>
+
+      <!-- Orders Tab -->
+      <div id="tab-orders" class="card hidden">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px">
+          <h3 style="margin:0">Payment Orders</h3>
+          <input id="orderSearch" placeholder="Search order, phone, TrxID, name..." style="max-width:260px" />
+        </div>
+        <div class="pill-row" id="orderFilters">
+          <button class="pill active" data-ofilter="all">All</button>
+          <button class="pill" data-ofilter="pending">Pending</button>
+          <button class="pill" data-ofilter="approved">Approved</button>
+          <button class="pill" data-ofilter="rejected">Rejected</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Order</th>
+                <th>Customer</th>
+                <th>Payment</th>
+                <th>Status</th>
+                <th>Code</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="ordersBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Attempts Tab -->
+      <div id="tab-attempts" class="card hidden">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px">
+          <h3 style="margin:0">Blocked / Multi-Device Login Attempts</h3>
+          <div class="row" style="gap:8px">
+            <select id="attemptReason" style="width:auto">
+              <option value="all">All Reasons</option>
+              <option value="device_mismatch">Device Mismatch</option>
+              <option value="disabled">Disabled Code</option>
+              <option value="expired">Expired Code</option>
+              <option value="invalid_code">Invalid Code</option>
+            </select>
+            <input id="attemptSearch" placeholder="Search code, device, IP..." style="width:200px" />
+            <button class="btn danger small" id="btnClearAttempts">Clear Log</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Code</th>
+                <th>Reason</th>
+                <th>Device</th>
+                <th>Platform</th>
+                <th>IP</th>
+              </tr>
+            </thead>
+            <tbody id="attemptsBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Settings Tab -->
+      <div id="tab-settings" class="card hidden">
+        <h3>Website & Payment Settings</h3>
+        <form id="settingsForm" class="stack" style="max-width:540px">
+          <div class="row">
+            <label class="field grow">Price (BDT) <input id="setPriceBdt" type="number" /></label>
+            <label class="field grow">Price Label <input id="setPriceLabel" /></label>
+            <label class="field grow">Default Days <input id="setDays" type="number" /></label>
+          </div>
+          <label class="field">bKash Number <input id="setBkash" /></label>
+          <label class="field">Nagad Number <input id="setNagad" /></label>
+          <label class="field">Rocket Number (optional) <input id="setRocket" /></label>
+          <label class="field">Support Link (Telegram/WhatsApp) <input id="setSupport" /></label>
+          <label class="field">APK Download URL <input id="setApk" /></label>
+          <label class="field">iPhone Web App URL <input id="setPwa" /></label>
+          <button class="btn primary" type="submit">Save Settings</button>
+        </form>
+        <div id="settingsMsg" style="margin-top:10px"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- User Detail / Edit Modal -->
+  <div id="userModal" class="modal-bg hidden"></div>
+
+  <script>
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const fmt = (iso) => iso ? new Date(iso).toLocaleString([], { year: '2-digit', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
+    const PAGE_SIZE = 25;
+
+    let token = localStorage.getItem('meghsilo_admin_token') || '';
+    let overview = null;
+    let codeFilter = 'all';
+    let orderFilter = 'all';
+    let page = 1;
+    let adminStream = null;
+    let refreshTimer = null;
+
+    function startAdminStream() {
+      stopAdminStream();
+      if (!token || typeof EventSource === 'undefined') return;
+      try {
+        adminStream = new EventSource('/api/admin/stream?token=' + encodeURIComponent(token));
+        adminStream.addEventListener('open', () => {
+          document.getElementById('liveBadge').classList.remove('hidden');
+        });
+        adminStream.addEventListener('error', () => {
+          document.getElementById('liveBadge').classList.add('hidden');
+        });
+        adminStream.addEventListener('update', () => {
+          clearTimeout(refreshTimer);
+          refreshTimer = setTimeout(() => { loadOverview().catch(() => {}); }, 250);
+        });
+      } catch {}
+    }
+
+    function stopAdminStream() {
+      if (adminStream) { try { adminStream.close(); } catch {} adminStream = null; }
+      const b = document.getElementById('liveBadge');
+      if (b) b.classList.add('hidden');
+    }
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, {
+        ...opts,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(opts.headers || {}),
+        },
+      });
+      if (res.status === 401 && url !== '/api/admin/login') {
+        logout();
+        throw new Error('Session expired. Please sign in again.');
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      return data;
+    }
+
+    function showDash(on) {
+      document.getElementById('loginView').classList.toggle('hidden', on);
+      document.getElementById('dashView').classList.toggle('hidden', !on);
+      document.getElementById('btnRefresh').classList.toggle('hidden', !on);
+      document.getElementById('btnLogout').classList.toggle('hidden', !on);
+      document.getElementById('btnExportCsv').classList.toggle('hidden', !on);
+    }
+
+    function logout() {
+      stopAdminStream();
+      token = '';
+      localStorage.removeItem('meghsilo_admin_token');
+      showDash(false);
+    }
+
+    async function loadOverview() {
+      overview = await api('/api/admin/overview');
+      renderAll();
+    }
+
+    function renderAll() {
+      if (!overview) return;
+      const st = overview.stats;
+      document.getElementById('statsGrid').innerHTML = `
+        <div class="stat"><b>${st.totalCodes}</b><span>Total Users / Codes</span></div>
+        <div class="stat green"><b>${st.onlineNow || 0}</b><span>● Online Now</span></div>
+        <div class="stat green"><b>${st.active}</b><span>Active Devices</span></div>
+        <div class="stat"><b>${st.unused}</b><span>Not Installed</span></div>
+        <div class="stat amber"><b>${st.expiringSoon || 0}</b><span>Expiring ≤15d</span></div>
+        <div class="stat amber"><b>${st.pendingOrders}</b><span>Pending (৳${st.pendingAmount || 0})</span></div>
+        <div class="stat green"><b>৳${st.totalRevenue || 0}</b><span>Total Revenue</span></div>
+        <div class="stat red"><b>${st.blockedAttempts}</b><span>Blocked Shares</span></div>
+        <div class="stat red"><b>${st.disabled + st.expired}</b><span>Off / Expired</span></div>
+      `;
+      renderCodes();
+      renderOrders();
+      renderAttempts();
+      const s = overview.settings || {};
+      document.getElementById('setPriceBdt').value = s.priceBdt ?? 500;
+      document.getElementById('setPriceLabel').value = s.priceLabel || '';
+      document.getElementById('setDays').value = s.durationDays ?? 365;
+      document.getElementById('genAmount').value = s.priceBdt ?? 500;
+      document.getElementById('genDays').value = s.durationDays ?? 365;
+      document.getElementById('setBkash').value = s.bkash || '';
+      document.getElementById('setNagad').value = s.nagad || '';
+      document.getElementById('setRocket').value = s.rocket || '';
+      document.getElementById('setSupport').value = s.supportUrl || '';
+      document.getElementById('setApk').value = s.apkUrl || '';
+      document.getElementById('setPwa').value = s.pwaUrl || '';
+    }
+
+    function filteredCodes() {
+      const q = document.getElementById('codeSearch').value.trim().toLowerCase();
+      const sort = document.getElementById('codeSort').value;
+      const list = (overview?.codes || []).filter((c) => {
+        if (codeFilter === 'active' && c.status !== 'active') return false;
+        if (codeFilter === 'unused' && c.status !== 'unused') return false;
+        if (codeFilter === 'expired' && c.status !== 'expired') return false;
+        if (codeFilter === 'disabled' && c.status !== 'disabled') return false;
+        if (codeFilter === 'expiring' && !(c.status === 'active' && c.daysLeft !== null && c.daysLeft <= 15)) return false;
+        if (codeFilter === 'alerts' && !(c.blockedAttempts > 0)) return false;
+        if (!q) return true;
+        return [c.code, c.customerName, c.customerPhone, c.customerEmail, c.trxId, c.deviceName, c.deviceId, c.note, c.orderId]
+          .some((v) => String(v || '').toLowerCase().includes(q));
+      });
+      list.sort((a, b) => {
+        if (sort === 'expiring') return (a.daysLeft ?? 99999) - (b.daysLeft ?? 99999);
+        if (sort === 'lastSeen') return String(b.lastSeenAt || '').localeCompare(String(a.lastSeenAt || ''));
+        if (sort === 'blocked') return (b.blockedAttempts || 0) - (a.blockedAttempts || 0);
+        if (sort === 'name') return String(a.customerName || 'zzz').localeCompare(String(b.customerName || 'zzz'));
+        return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+      });
+      return list;
+    }
+
+    function renderCodes() {
+      const all = filteredCodes();
+      const totalPages = Math.max(1, Math.ceil(all.length / PAGE_SIZE));
+      if (page > totalPages) page = totalPages;
+      const start = (page - 1) * PAGE_SIZE;
+      const slice = all.slice(start, start + PAGE_SIZE);
+      document.getElementById('usersHeading').textContent = `Users & Codes (${all.length})`;
+
+      document.getElementById('codesBody').innerHTML = slice.map((c) => {
+        const expInfo = c.expiresAt
+          ? `${esc(c.expiresAt)}${c.daysLeft !== null ? `<br/><span class="badge ${c.daysLeft <= 15 ? 'expiring' : 'active'}">${c.daysLeft > 0 ? `${c.daysLeft}d left` : 'Expired'}</span>` : ''}`
+          : `<span class="muted">+${c.durationDays}d on activate</span>`;
+        return `
+        <tr>
+          <td>
+            <b>${esc(c.customerName || 'Unnamed')}</b>
+            <br/><small class="muted">${esc(c.customerPhone || c.note || '-')}${c.amountPaid ? ` · ৳${esc(c.amountPaid)}` : ''}</small>
+          </td>
+          <td class="mono"><b>${esc(c.code)}</b>${c.trxId ? `<br/><small class="muted">${esc(c.trxId)}</small>` : ''}</td>
+          <td><span class="badge ${esc(c.status)}">${esc(c.status.toUpperCase())}</span>${c.isOnline ? '<br/><span class="badge active" style="margin-top:3px">● ONLINE</span>' : ''}</td>
+          <td>${c.deviceId ? `${esc(c.deviceName || 'Device')} (${esc(c.platform || '')})<br/><small class="muted">${fmt(c.lastSeenAt)}</small>` : '<span class="muted">Not installed</span>'}</td>
+          <td>${expInfo}</td>
+          <td>${c.blockedAttempts ? `<b style="color:var(--red)">${c.blockedAttempts}</b>` : '<span class="muted">0</span>'}</td>
+          <td style="white-space:nowrap">
+            <div class="row" style="gap:4px">
+              <button class="btn small primary" onclick="openUserModal('${esc(c.code)}')">Manage</button>
+              <button class="btn small ${c.active ? 'danger' : 'success'}" onclick="toggleCode('${esc(c.code)}', ${!c.active})">${c.active ? 'OFF' : 'ON'}</button>
+            </div>
+          </td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="7" class="muted">No matching users or codes.</td></tr>';
+
+      document.getElementById('codesPager').innerHTML = `
+        <span>Showing ${all.length ? start + 1 : 0}–${Math.min(start + PAGE_SIZE, all.length)} of ${all.length}</span>
+        <div class="row" style="gap:6px">
+          <button class="btn small secondary" ${page <= 1 ? 'disabled' : ''} onclick="goPage(${page - 1})">Prev</button>
+          <span>Page ${page} / ${totalPages}</span>
+          <button class="btn small secondary" ${page >= totalPages ? 'disabled' : ''} onclick="goPage(${page + 1})">Next</button>
+        </div>
+      `;
+    }
+
+    window.goPage = (p) => { page = Math.max(1, p); renderCodes(); };
+
+    window.openUserModal = (code) => {
+      const c = (overview?.codes || []).find((x) => x.code === code);
+      if (!c) return;
+      const attempts = (overview?.attempts || []).filter((a) => a.code === code);
+      const m = document.getElementById('userModal');
+      m.innerHTML = `
+        <div class="modal-card">
+          <div class="row" style="justify-content:space-between">
+            <div>
+              <h2 style="margin:0">${esc(c.customerName || 'User Details')}</h2>
+              <small class="mono muted">${esc(c.code)}</small>
+            </div>
+            <button class="btn secondary small" onclick="closeUserModal()">Close</button>
+          </div>
+          <div class="kv-grid">
+            <div class="kv"><span>Status</span><b class="badge ${esc(c.status)}">${esc(c.status.toUpperCase())}</b></div>
+            <div class="kv"><span>Expiry</span><b>${esc(c.expiresAt || `+${c.durationDays}d on activate`)}${c.daysLeft !== null ? ` (${c.daysLeft}d)` : ''}</b></div>
+            <div class="kv"><span>Payment</span><b>${c.amountPaid ? `৳${esc(c.amountPaid)} (${esc(c.paymentMethod || 'Manual')})` : '-'}${c.trxId ? ` · ${esc(c.trxId)}` : ''}</b></div>
+            <div class="kv"><span>Order ID</span><b class="mono">${esc(c.orderId || 'Manual')}</b></div>
+            <div class="kv"><span>Bound Device</span><b>${c.deviceId ? `${esc(c.deviceName || 'Device')} (${esc(c.platform || '')})` : 'Not activated yet'}</b></div>
+            <div class="kv"><span>Device ID</span><b class="mono">${esc(c.deviceId || '-')}</b></div>
+            <div class="kv"><span>Activated</span><b>${fmt(c.activatedAt)}</b></div>
+            <div class="kv"><span>Last Seen</span><b>${fmt(c.lastSeenAt)}${c.appVersion ? ` · v${esc(c.appVersion)}` : ''}</b></div>
+          </div>
+
+          <form id="editUserForm" class="stack" style="margin-top:8px">
+            <div class="row">
+              <label class="field grow">Customer Name <input id="euName" value="${esc(c.customerName || '')}" /></label>
+              <label class="field grow">Phone <input id="euPhone" value="${esc(c.customerPhone || '')}" /></label>
+            </div>
+            <div class="row">
+              <label class="field grow">Note <input id="euNote" value="${esc(c.note || '')}" /></label>
+              <label class="field" style="width:120px">Amount (৳) <input id="euAmt" type="number" value="${esc(c.amountPaid || 0)}" /></label>
+              <label class="field" style="width:165px">Exact Expiry Date <input id="euExp" type="date" value="${esc(c.expiresAt || '')}" /></label>
+            </div>
+            <div class="row" style="justify-content:flex-end">
+              <button class="btn primary small" type="submit">Save Changes</button>
+            </div>
+          </form>
+
+          <hr style="border:0;border-top:1px solid var(--border);margin:14px 0" />
+          <div class="row">
+            <button class="btn small ${c.active ? 'danger' : 'success'}" onclick="toggleCode('${esc(c.code)}', ${!c.active}, true)">${c.active ? 'Turn OFF' : 'Turn ON'}</button>
+            <button class="btn small secondary" onclick="extendCode('${esc(c.code)}', 30, true)">+30d</button>
+            <button class="btn small secondary" onclick="extendCode('${esc(c.code)}', 365, true)">+1 Year</button>
+            <button class="btn small secondary" onclick="extendCode('${esc(c.code)}', -30, true)">-30d</button>
+            <button class="btn small secondary" onclick="copyCode('${esc(c.code)}')">Copy Code</button>
+            ${c.deviceId ? `<button class="btn small secondary" onclick="resetDev('${esc(c.code)}', true)">Reset Device</button>` : ''}
+            <button class="btn small danger" onclick="delCode('${esc(c.code)}', true)">Delete</button>
+          </div>
+
+          <h3 style="margin:16px 0 6px;font-size:14px">Blocked Attempts for This Code (${attempts.length})</h3>
+          ${attempts.length
+            ? `<div class="table-wrap"><table><thead><tr><th>Time</th><th>Reason</th><th>Device</th><th>IP</th></tr></thead><tbody>
+                ${attempts.slice(0, 15).map((a) => `<tr><td>${fmt(a.at)}</td><td><span class="badge ${esc(a.reason)}">${esc(a.reason)}</span></td><td>${esc(a.deviceName)} (${esc(a.platform)})</td><td class="mono">${esc(a.ip)}</td></tr>`).join('')}
+               </tbody></table></div>`
+            : '<p class="muted" style="font-size:12.5px">No blocked attempts on this code.</p>'
+          }
+        </div>
+      `;
+      m.classList.remove('hidden');
+      document.getElementById('editUserForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await api(`/api/admin/codes/${encodeURIComponent(c.code)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            customerName: document.getElementById('euName').value.trim(),
+            customerPhone: document.getElementById('euPhone').value.trim(),
+            note: document.getElementById('euNote').value.trim(),
+            amountPaid: Number(document.getElementById('euAmt').value) || 0,
+            expiresAt: document.getElementById('euExp').value || null,
+          }),
+        });
+        await loadOverview();
+        openUserModal(c.code);
+      });
+    };
+
+    window.closeUserModal = () => document.getElementById('userModal').classList.add('hidden');
+    window.copyCode = (code) => {
+      try { navigator.clipboard.writeText(code); } catch {}
+      alert('Copied: ' + code);
+    };
+
+    document.getElementById('userModal').addEventListener('click', (e) => {
+      if (e.target.id === 'userModal') closeUserModal();
+    });
+
+    function renderOrders() {
+      const q = document.getElementById('orderSearch').value.trim().toLowerCase();
+      const list = (overview?.orders || []).filter((o) => {
+        if (orderFilter !== 'all' && o.status !== orderFilter) return false;
+        if (!q) return true;
+        return [o.id, o.name, o.phone, o.trxId, o.code, o.method].some((v) => String(v || '').toLowerCase().includes(q));
+      });
+      document.getElementById('ordersBody').innerHTML = list.map((o) => `
+        <tr>
+          <td class="mono"><b>${esc(o.id)}</b><br/><small class="muted">${fmt(o.createdAt)}</small></td>
+          <td>${esc(o.name)}<br/><small class="muted">${esc(o.phone)}</small></td>
+          <td>${esc(o.method)} · <b style="color:var(--green)">৳${esc(o.amount)}</b><br/><small class="mono">${esc(o.trxId)}</small></td>
+          <td><span class="badge ${esc(o.status)}">${esc(o.status.toUpperCase())}</span></td>
+          <td class="mono">${o.code ? esc(o.code) : '-'}</td>
+          <td>
+            ${o.status === 'pending'
+              ? `<div class="row" style="gap:5px">
+                   <button class="btn small success" onclick="approveOrder('${esc(o.id)}')">Approve</button>
+                   <button class="btn small danger" onclick="rejectOrder('${esc(o.id)}')">Reject</button>
+                 </div>`
+              : `<span class="muted">${esc(o.reason || 'Done')}</span>`
+            }
+          </td>
+        </tr>
+      `).join('') || '<tr><td colspan="6" class="muted">No matching orders.</td></tr>';
+    }
+
+    function renderAttempts() {
+      const reason = document.getElementById('attemptReason').value;
+      const q = document.getElementById('attemptSearch').value.trim().toLowerCase();
+      const list = (overview?.attempts || []).filter((a) => {
+        if (reason !== 'all' && a.reason !== reason) return false;
+        if (!q) return true;
+        return [a.code, a.deviceName, a.deviceId, a.ip, a.platform].some((v) => String(v || '').toLowerCase().includes(q));
+      });
+      document.getElementById('attemptsBody').innerHTML = list.map((a) => `
+        <tr>
+          <td>${fmt(a.at)}</td>
+          <td class="mono">${esc(a.code)}</td>
+          <td><span class="badge ${esc(a.reason)}">${esc(a.reason)}</span></td>
+          <td>${esc(a.deviceName)}<br/><small class="muted mono">${esc(a.deviceId)}</small></td>
+          <td>${esc(a.platform)}</td>
+          <td class="mono">${esc(a.ip)}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="6" class="muted">No blocked attempts logged.</td></tr>';
+    }
+
+    window.toggleCode = async (code, active, reopen = false) => {
+      await api(`/api/admin/codes/${encodeURIComponent(code)}`, { method: 'PATCH', body: JSON.stringify({ active }) });
+      await loadOverview();
+      if (reopen) openUserModal(code);
+    };
+    window.extendCode = async (code, extendDays, reopen = false) => {
+      await api(`/api/admin/codes/${encodeURIComponent(code)}`, { method: 'PATCH', body: JSON.stringify({ extendDays }) });
+      await loadOverview();
+      if (reopen) openUserModal(code);
+    };
+    window.resetDev = async (code, reopen = false) => {
+      if (!confirm(`Reset bound device for ${code}? The user will be able to activate on a new phone.`)) return;
+      await api(`/api/admin/codes/${encodeURIComponent(code)}`, { method: 'PATCH', body: JSON.stringify({ resetDevice: true }) });
+      await loadOverview();
+      if (reopen) openUserModal(code);
+    };
+    window.delCode = async (code, closeAfter = false) => {
+      if (!confirm(`Delete code ${code}? Any device using it will be locked out immediately.`)) return;
+      await api(`/api/admin/codes/${encodeURIComponent(code)}`, { method: 'DELETE' });
+      if (closeAfter) closeUserModal();
+      await loadOverview();
+    };
+    window.approveOrder = async (id) => {
+      await api(`/api/admin/orders/${encodeURIComponent(id)}/approve`, { method: 'POST' });
+      await loadOverview();
+    };
+    window.rejectOrder = async (id) => {
+      const reason = prompt('Reason for rejection:', 'Transaction ID not found') || '';
+      await api(`/api/admin/orders/${encodeURIComponent(id)}/reject`, { method: 'POST', body: JSON.stringify({ reason }) });
+      await loadOverview();
+    };
+
+    document.getElementById('btnExportCsv').addEventListener('click', () => {
+      const rows = [['Code', 'Status', 'Name', 'Phone', 'AmountPaid', 'Method', 'TrxID', 'OrderID', 'DeviceName', 'Platform', 'DeviceID', 'ActivatedAt', 'ExpiresAt', 'DaysLeft', 'LastSeenAt', 'BlockedAttempts', 'Note']];
+      for (const c of overview?.codes || []) {
+        rows.push([c.code, c.status, c.customerName, c.customerPhone, c.amountPaid || 0, c.paymentMethod, c.trxId, c.orderId, c.deviceName, c.platform, c.deviceId, c.activatedAt, c.expiresAt, c.daysLeft, c.lastSeenAt, c.blockedAttempts || 0, c.note]);
+      }
+      const csv = rows.map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      a.download = `meghsilo-users-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+    });
+
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const err = document.getElementById('loginErr');
+      err.innerHTML = '';
+      try {
+        const res = await api('/api/admin/login', {
+          method: 'POST',
+          body: JSON.stringify({
+            username: document.getElementById('inpUser').value.trim(),
+            password: document.getElementById('inpPass').value,
+          }),
+        });
+        token = res.token;
+        localStorage.setItem('meghsilo_admin_token', token);
+        showDash(true);
+        await loadOverview();
+        startAdminStream();
+      } catch (e2) {
+        err.innerHTML = `<div class="notice err">${esc(e2.message)}</div>`;
+      }
+    });
+
+    document.getElementById('genForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const out = document.getElementById('genResult');
+      try {
+        const res = await api('/api/admin/codes', {
+          method: 'POST',
+          body: JSON.stringify({
+            customerName: document.getElementById('genName').value.trim(),
+            customerPhone: document.getElementById('genPhone').value.trim(),
+            amountPaid: Number(document.getElementById('genAmount').value) || 0,
+            durationDays: Number(document.getElementById('genDays').value) || 365,
+            count: Number(document.getElementById('genCount').value) || 1,
+          }),
+        });
+        out.innerHTML = `<div class="notice ok">Created ${res.created.length} code(s): <span class="mono">${res.created.map((c) => esc(c.code)).join(', ')}</span></div>`;
+        e.target.reset();
+        document.getElementById('genAmount').value = overview?.settings?.priceBdt ?? 500;
+        document.getElementById('genDays').value = overview?.settings?.durationDays ?? 365;
+        document.getElementById('genCount').value = 1;
+        await loadOverview();
+      } catch (e2) {
+        out.innerHTML = `<div class="notice err">${esc(e2.message)}</div>`;
+      }
+    });
+
+    document.getElementById('settingsForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msg = document.getElementById('settingsMsg');
+      try {
+        await api('/api/admin/settings', {
+          method: 'PATCH',
+          body: JSON.stringify({
+            priceBdt: Number(document.getElementById('setPriceBdt').value) || 500,
+            priceLabel: document.getElementById('setPriceLabel').value.trim(),
+            durationDays: Number(document.getElementById('setDays').value) || 365,
+            bkash: document.getElementById('setBkash').value.trim(),
+            nagad: document.getElementById('setNagad').value.trim(),
+            rocket: document.getElementById('setRocket').value.trim(),
+            supportUrl: document.getElementById('setSupport').value.trim(),
+            apkUrl: document.getElementById('setApk').value.trim(),
+            pwaUrl: document.getElementById('setPwa').value.trim(),
+          }),
+        });
+        msg.innerHTML = '<div class="notice ok">Settings saved!</div>';
+        await loadOverview();
+      } catch (e2) {
+        msg.innerHTML = `<div class="notice err">${esc(e2.message)}</div>`;
+      }
+    });
+
+    document.getElementById('btnClearAttempts').addEventListener('click', async () => {
+      if (!confirm('Clear all blocked attempt logs?')) return;
+      await api('/api/admin/attempts', { method: 'DELETE' });
+      await loadOverview();
+    });
+    document.getElementById('codeSearch').addEventListener('input', () => { page = 1; renderCodes(); });
+    document.getElementById('codeSort').addEventListener('change', () => { page = 1; renderCodes(); });
+    document.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => {
+      document.querySelectorAll('[data-filter]').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+      codeFilter = b.dataset.filter;
+      page = 1;
+      renderCodes();
+    }));
+    document.getElementById('orderSearch').addEventListener('input', renderOrders);
+    document.querySelectorAll('[data-ofilter]').forEach((b) => b.addEventListener('click', () => {
+      document.querySelectorAll('[data-ofilter]').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+      orderFilter = b.dataset.ofilter;
+      renderOrders();
+    }));
+    document.getElementById('attemptSearch').addEventListener('input', renderAttempts);
+    document.getElementById('attemptReason').addEventListener('change', renderAttempts);
+    document.getElementById('btnRefresh').addEventListener('click', loadOverview);
+    document.getElementById('btnLogout').addEventListener('click', logout);
+    document.querySelectorAll('.tab').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        ['codes', 'orders', 'attempts', 'settings'].forEach((t) => {
+          document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== btn.dataset.tab);
+        });
+      })
+    );
+
+    if (token) {
+      showDash(true);
+      loadOverview().then(startAdminStream).catch(() => {});
+    }
+  </script>
+</body>
+</html>

@@ -9,6 +9,7 @@ import { keyId, createVault, openVault, wrapKey, applyCTR, createEncryptor } fro
 import { isNewerVersion, detectAppUpdate } from '../src/core/updater.js';
 import { TelegramStorage, parseInviteHash } from '../src/core/telegram-client.js';
 import { createPinRecord, verifyPin, isPathHidden } from '../src/core/security.js';
+import { evaluateLocalLicense, maskCode, normalizeCode } from '../src/core/license.js';
 
 const require = createRequire(import.meta.url);
 const desktopCifraPath = fileURLToPath(new URL('../../Tele2Drive/src/cifra.js', import.meta.url));
@@ -266,6 +267,35 @@ console.log('8) Testing Memories invite link parsing...');
   assert.equal(parseInviteHash('RawHash_12345678'), 'RawHash_12345678');
   assert.equal(parseInviteHash(''), null);
   assert.equal(parseInviteHash('https://example.com/nope'), null);
+}
+console.log('   OK');
+
+console.log('9) Testing Single-Device Activation Code logic...');
+{
+  const now = Date.parse('2026-12-26T12:00:00Z');
+  assert.equal(normalizeCode(' ms-ab12-cd34-ef56 '), 'MS-AB12-CD34-EF56');
+  assert.equal(maskCode('MS-AB12-CD34-EF56'), 'MS-AB12-****-EF56');
+
+  // Not activated yet -> locked before Telegram login
+  assert.equal(evaluateLocalLicense(null, 'DEV-1', now).active, false);
+  assert.equal(evaluateLocalLicense(null, 'DEV-1', now).reason, 'not_activated');
+
+  // Valid bound license on same device
+  const lic = { code: 'MS-AB12-CD34-EF56', deviceId: 'DEV-1', status: 'active', expiresAt: '2027-12-26' };
+  const ok = evaluateLocalLicense(lic, 'DEV-1', now);
+  assert.equal(ok.active, true);
+  assert.ok(ok.daysLeft >= 365);
+
+  // Copied license onto another device -> BLOCKED!
+  assert.equal(evaluateLocalLicense(lic, 'DEV-2', now).active, false);
+  assert.equal(evaluateLocalLicense(lic, 'DEV-2', now).reason, 'device_mismatch');
+
+  // Disabled license -> BLOCKED!
+  assert.equal(evaluateLocalLicense({ ...lic, status: 'disabled' }, 'DEV-1', now).active, false);
+
+  // Expired license -> BLOCKED!
+  assert.equal(evaluateLocalLicense({ ...lic, expiresAt: '2026-12-20' }, 'DEV-1', now).active, false);
+  assert.equal(evaluateLocalLicense({ ...lic, expiresAt: '2026-12-20' }, 'DEV-1', now).reason, 'expired');
 }
 console.log('   OK');
 

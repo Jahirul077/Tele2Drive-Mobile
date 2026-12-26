@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: meghsilo-license-server
+    runtime: node
+    rootDir: license-server
+    buildCommand: ""
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: ADMIN_USER
+        value: admin
+      - key: ADMIN_PASS
+        sync: false
+      - key: TOKEN_SECRET
+        generateValue: true
+      - key: DATA_DIR
+        value: /data
+    disk:
+      name: license-data
+      mountPath: /data
+      sizeGB: 1

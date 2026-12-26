@@ -8,6 +8,7 @@ import { MediaBackupManager } from './media-backup.js';
 import { MediaCache } from './media-cache.js';
 import { UpdaterManager } from './updater.js';
 import { MemoriesManager } from './memories.js';
+import { LicenseManager } from './license.js';
 import { createPinRecord, verifyPin, isPathHidden } from './security.js';
 import { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal, nomeSeguro } from './sync.js';
 import { keyId, createVault, wrapKey, openVault, bytesToBase64, base64ToBytes } from './crypto-vault.js';
@@ -70,6 +71,7 @@ export class MobileEngine {
     this.mediaCache = new MediaCache();
     this.updater = new UpdaterManager(this);
     this.memories = new MemoriesManager(this);
+    this.license = new LicenseManager(this);
     this.thumbUrls = new Map(); // cacheKey -> objectURL or native file:// URI
     this._thumbQueue = [];
     this._thumbInFlight = 0;
@@ -180,6 +182,7 @@ export class MobileEngine {
       cache: this.mediaCache.stats(),
       updater: this.updater.info(),
       memories: this.memories.info(),
+      license: this.license.info(),
       security: {
         appLockEnabled: !!(this.config.appLock && this.config.appLock.enabled),
         appLocked: this.appLocked,
@@ -201,10 +204,13 @@ export class MobileEngine {
     if (this.config.appLock?.enabled && !this._hasUnlockedOnce) this.appLocked = true;
     if (this.config.savedUser && !this.user) this.user = this.config.savedUser;
 
-    // Detect app updates IMMEDIATELY (never blocked behind IndexedDB index load!)
+    // Detect app updates & verify single-device license IMMEDIATELY (before Telegram login!)
+    this.license.syncDeviceIdFromConfig();
     this.updater.init().then(() => {
       setTimeout(() => { this.updater.check({ force: false }).catch(() => {}); }, 2500);
     }).catch(() => {});
+    this.license.verify({ force: false }).catch(() => {});
+    this.license.startStream();
 
     if (!this._api()) {
       this.status = 'no-key';
@@ -419,6 +425,7 @@ export class MobileEngine {
     this.config.session = this.tg.sessionString();
     this.user = await withTimeout(this.tg.me(), 30000);
     this.config.savedUser = this.user;
+    this.license.verify({ force: true }).catch(() => {});
     this.log('Signed in as', this.user.name || this.user.phone);
     const ch = await withTimeout(this.tg.ensureChannel(this.config.channel), 60000);
     if (ch.created) this.log('Created private channel:', ch.title);

@@ -1,0 +1,13 @@
+{
+  "name": "meghsilo-license-server",
+  "version": "1.0.0",
+  "description": "MeghSilo 1-Year Single-Device License Server, Website & Admin Dashboard",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

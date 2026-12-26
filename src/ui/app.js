@@ -39,6 +39,9 @@ let lastRenderedPath = '/';
 let lastRenderedTab = 'files';
 let searchDebounce = null;
 let shownUpdateToastVer = null;
+let licenseCodeInput = '';
+let licenseServerInput = '';
+let showServerBox = false;
 
 function displayChannelTitle(title) {
   const t = String(title || '').trim();
@@ -129,9 +132,70 @@ function closeModal() {
   render();
 }
 
+function renderActivationGate() {
+  const lic = state.license || {};
+  const srvVal = licenseServerInput || lic.serverUrl || '';
+  const heading = lic.reason === 'expired'
+    ? 'License Expired'
+    : lic.reason === 'disabled'
+      ? 'License Disabled'
+      : lic.reason === 'device_mismatch'
+        ? 'Device Mismatch'
+        : 'Activate MeghSilo';
+  const desc = lic.reason === 'expired'
+    ? `Your license expired on ${esc(lic.expiresAt || '')}. Renew for 1 more year to continue.`
+    : lic.reason === 'disabled'
+      ? 'Your Activation Code has been turned off by the admin.'
+      : lic.reason === 'device_mismatch'
+        ? 'Each Activation Code works on 1 device only. Enter your own code to continue.'
+        : 'Enter your 1-year Activation Code before signing in to Telegram. Even shared APKs require a valid code.';
+  return `
+    <div class="sub-screen">
+      <div class="sub-wrap">
+        <div class="sub-hero">
+          <img src="./icon.png" alt="MeghSilo" />
+          <h1>${heading}</h1>
+          <p>${desc}</p>
+          <span class="sub-price">৳500 / year · 1 Device License</span>
+        </div>
+
+        <div class="card">
+          <h2>Enter Activation Code</h2>
+          <label class="field">
+            Activation Code
+            <input id="inpLicCode" type="text" autocomplete="off" autocapitalize="characters" placeholder="MS-XXXX-XXXX-XXXX" value="${esc(licenseCodeInput || lic.code || '')}" style="text-align:center;font-family:ui-monospace,Consolas,monospace;font-size:16px;letter-spacing:1px" />
+          </label>
+          ${
+            showServerBox || !lic.serverUrl
+              ? `<label class="field">
+                   License Server URL
+                   <input id="inpLicServer" type="url" autocomplete="off" autocapitalize="none" placeholder="https://your-license-server.com" value="${esc(srvVal)}" />
+                 </label>`
+              : ''
+          }
+          ${lic.error ? `<div class="notice" style="border-color:rgba(255,92,122,0.45);background:rgba(255,92,122,0.12);color:var(--red)">${esc(lic.error)}</div>` : ''}
+          <button class="btn primary full" id="btnActivateLic" ${lic.checking ? 'disabled' : ''}>${icons.shield} ${lic.checking ? 'Activating...' : 'Activate App'}</button>
+          ${lic.buyUrl ? `<button class="btn secondary full" id="btnBuyLic">${icons.link} Buy Activation Code (৳500 / yr)</button>` : ''}
+        </div>
+
+        <div class="card" style="padding:11px 14px">
+          <div class="row" style="justify-content:space-between">
+            <span class="muted" style="font-size:11.5px">Device ID: <code style="color:var(--text)">${esc(lic.deviceId || '-')}</code></span>
+            <button class="btn secondary small" id="btnCopyDevId" data-copy-val="${esc(lic.deviceId || '')}">Copy</button>
+          </div>
+          ${lic.serverUrl ? `<button class="btn secondary small" id="btnToggleServerBox" style="align-self:flex-start;margin-top:4px">${showServerBox ? 'Hide Server URL' : 'Server Settings'}</button>` : ''}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function handleHardwareBack() {
   if (pinPad.isOpen()) {
     if (!engine.appLocked) pinPad.close();
+    return true;
+  }
+  if (!state.license?.active) {
     return true;
   }
   if (lightbox.isOpen()) {
@@ -807,7 +871,7 @@ function renderSettingsTab() {
           ? `<div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.6.1')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.6.2')}</small>
       </div>
       <p>
         ${
@@ -868,6 +932,23 @@ function renderSettingsTab() {
             ? `<button class="btn small ${state.security?.hiddenUnlocked ? 'secondary' : 'primary'}" id="btnToggleHidden">${state.security?.hiddenUnlocked ? 'Hide Again' : 'Show Hidden'}</button>`
             : ''
         }
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <h2 class="grow">License & Device</h2>
+        <small class="${state.license?.active ? 'green' : 'red'}" style="font-weight:600">${state.license?.active ? 'Active' : 'Inactive'}</small>
+      </div>
+      <p>
+        Code: <b style="font-family:ui-monospace,Consolas,monospace">${esc(state.license?.maskedCode || '-')}</b><br/>
+        Plan: <b>${esc(state.license?.plan || '1-Year License')}</b>
+        ${state.license?.expiresAt ? `<br/>Valid until: <b>${esc(state.license.expiresAt)}</b>${state.license.daysLeft !== null ? ` (${state.license.daysLeft} day${state.license.daysLeft === 1 ? '' : 's'} left)` : ''}` : ''}
+        <br/>Device ID: <code style="font-size:11.5px">${esc(state.license?.deviceId || '-')}</code>
+      </p>
+      <div class="row wrap">
+        <button class="btn secondary grow" id="btnVerifyLic" ${state.license?.checking ? 'disabled' : ''}>${icons.sync} ${state.license?.checking ? 'Checking...' : 'Verify Status'}</button>
+        <button class="btn secondary grow" id="btnCopyMyDev" data-copy-val="${esc(state.license?.deviceId || '')}">${icons.link} Copy Device ID</button>
       </div>
     </div>
 
@@ -950,7 +1031,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>About MeghSilo</h2>
-      <p>Version 0.6.1${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
+      <p>Version 0.6.2${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }
@@ -1393,7 +1474,7 @@ function updateShellChrome() {
 
 function computeContentSig() {
   const s = state;
-  const base = `${s.status}|${s.connecting}|${s.offline}|${activeTab}|${busyFlag}|${s.updater?.showBanner}|${s.updater?.showUpdatedNotice}|${s.updater?.justUpdatedVersion || ''}|${s.updater?.lastUpdatedAt || 0}|${s.updater?.downloading}|${s.updater?.progress?.pct || 0}|${s.updater?.needPermission}|${s.updater?.lastError || ''}`;
+  const base = `${s.status}|${s.connecting}|${s.offline}|${activeTab}|${busyFlag}|${s.license?.active}|${s.license?.reason}|${s.license?.checking}|${s.license?.expiresAt || ''}|${s.license?.error || ''}|${showServerBox}|${s.updater?.showBanner}|${s.updater?.showUpdatedNotice}|${s.updater?.justUpdatedVersion || ''}|${s.updater?.lastUpdatedAt || 0}|${s.updater?.downloading}|${s.updater?.progress?.pct || 0}|${s.updater?.needPermission}|${s.updater?.lastError || ''}`;
   if (s.status !== 'connected') return base + `|${loginMode}|${!!s.qr?.dataUrl}|${s.apiSource}`;
   if (activeTab === 'files') {
     return `${base}|${currentPath}|${searchQuery}|${viewMode}|${sortMode}|${themeMode}|${s.security?.hiddenUnlocked}|${(s.security?.hiddenFolders || []).join(',')}|${s.stats?.files || 0}|${s.stats?.dirs || 0}|${s.stats?.bytes || 0}|${s.crypto?.needsPassword}|${s.user?.name || ''}|${s.channel?.title || ''}`;
@@ -1449,6 +1530,16 @@ function render(force = false) {
     root.innerHTML = `<div class="shell"><div class="content" style="display:grid;place-items:center"><div style="text-align:center"><img src="./icon.png" width="64" height="64"/><p class="muted">Starting MeghSilo...</p></div></div></div>`;
     return;
   }
+  // HARD PRE-LOGIN GATE: Activation Code is REQUIRED before Telegram login or API setup!
+  // Protects against shared codes and SHAREit/ShareMe APK redistribution.
+  if (!state.license?.active) {
+    lastContentSig = '';
+    if (thumbObserver) { thumbObserver.disconnect(); thumbObserver = null; }
+    root.innerHTML = renderActivationGate();
+    bindEvents({ contentOnly: true });
+    return;
+  }
+
   if (state.status === 'no-key' || modal?.kind === 'apikey') {
     lastContentSig = '';
     if (thumbObserver) { thumbObserver.disconnect(); thumbObserver = null; }
@@ -2000,6 +2091,57 @@ function bindEvents({ contentOnly = false, modalOnly = false } = {}) {
     toast('Chat selection saved. Tap Sync Now to import.');
   });
 
+  // License / Activation Gate actions
+  const licCodeEl = document.getElementById('inpLicCode');
+  if (licCodeEl) {
+    licCodeEl.addEventListener('input', () => {
+      licenseCodeInput = licCodeEl.value.toUpperCase();
+    });
+    licCodeEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); document.getElementById('btnActivateLic')?.click(); }
+    });
+  }
+  const licSrvEl = document.getElementById('inpLicServer');
+  if (licSrvEl) {
+    licSrvEl.addEventListener('input', () => {
+      licenseServerInput = licSrvEl.value;
+    });
+  }
+  on('btnToggleServerBox', 'click', () => {
+    showServerBox = !showServerBox;
+    render(true);
+  });
+  on('btnBuyLic', 'click', () => {
+    const url = state.license?.buyUrl;
+    if (url) window.open(url, '_blank', 'noopener');
+  });
+  on('btnActivateLic', 'click', async () => {
+    const code = document.getElementById('inpLicCode')?.value.trim() || licenseCodeInput;
+    const srvEl = document.getElementById('inpLicServer');
+    const srvOverride = srvEl ? srvEl.value.trim() : undefined;
+    const res = await engine.license.activate(code, srvOverride);
+    if (res.ok) {
+      licenseCodeInput = '';
+      toast('MeghSilo activated! Welcome.');
+    } else if (res.error) {
+      toast(res.error, true);
+    }
+  });
+  on('btnVerifyLic', 'click', async () => {
+    const info = await engine.license.verify({ force: true });
+    if (info.error) toast(info.error, true);
+    else if (info.active) toast(`License active until ${info.expiresAt || 'N/A'}`);
+    else toast('License is no longer active.', true);
+  });
+  document.querySelectorAll('[data-copy-val]').forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      const val = btn.dataset.copyVal || '';
+      if (!val) return;
+      const ok = await copyTextSafe(val);
+      toast(ok ? `Copied: ${val}` : `Value: ${val}`);
+    })
+  );
+
   // In-App Updater
   on('btnDismissUpdate', 'click', () => engine.updater.dismiss());
   on('btnDismissUpdated', 'click', () => engine.updater.dismissUpdatedNotice());
@@ -2399,10 +2541,13 @@ export async function startApp() {
       if (state.status === 'connected' && engine.mediaBackup.settings.enabled) {
         engine.mediaBackup.scheduleAutoRun(1000);
       }
+      engine.license.verify({ force: false }).catch(() => {});
+      engine.license.startStream();
       engine.updater.check({ force: false }).catch(() => {});
     },
     () => {
       pausedAt = Date.now();
+      engine.license.stopStream();
     }
   );
   render();

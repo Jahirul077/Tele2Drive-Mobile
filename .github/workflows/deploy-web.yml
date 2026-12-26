@@ -37,6 +37,7 @@ jobs:
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          VITE_LICENSE_SERVER_URL: ${{ vars.LICENSE_SERVER_URL || secrets.LICENSE_SERVER_URL || '' }}
         run: npm run build
 
       - name: Add .nojekyll for GitHub Pages

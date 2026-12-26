@@ -1182,3 +1182,67 @@ button, .file-item, .grid-tile, .crumb, .nav-btn, .sheet-action {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Subscription Paywall / Gate */
+.sub-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 160;
+  background: var(--bg);
+  overflow-y: auto;
+  padding: calc(20px + var(--safe-top)) 16px calc(28px + var(--safe-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.sub-wrap {
+  width: 100%;
+  max-width: 440px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: auto 0;
+}
+.sub-hero {
+  text-align: center;
+  padding: 6px 0;
+}
+.sub-hero img {
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  margin-bottom: 8px;
+}
+.sub-hero h1 { margin: 0; font-size: 21px; color: var(--text); }
+.sub-hero p { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+.sub-price {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(42, 171, 238, 0.16);
+  border: 1px solid rgba(42, 171, 238, 0.42);
+  color: var(--blue-light);
+  font-weight: 700;
+  font-size: 14px;
+}
+.pay-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.pay-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 7px;
+  color: #fff;
+  flex: none;
+}
+.pay-badge.bkash { background: #e2136e; }
+.pay-badge.nagad { background: #f6821f; }
+.pay-val { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; color: var(--text); word-break: break-all; }
