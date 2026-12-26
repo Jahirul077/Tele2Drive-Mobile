@@ -18,6 +18,7 @@ const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, 'db.json');
 const PORT = Number(process.env.PORT) || 8787;
 const ADMIN_USER = process.env.ADMIN_USER || 'admin';
 const ADMIN_PASS = process.env.ADMIN_PASS || 'admin.password';
+const ADMIN_MASTER_CODE_ENV = String(process.env.ADMIN_MASTER_CODE || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
 const ADMIN_TG_BOT_TOKEN = process.env.ADMIN_TG_BOT_TOKEN || '';
 const ADMIN_TG_CHAT_ID = process.env.ADMIN_TG_CHAT_ID || '';
 const TOKEN_SECRET = process.env.TOKEN_SECRET || crypto.randomBytes(32).toString('hex');
@@ -142,6 +143,8 @@ function defaultDb() {
       supportUrl: 'https://t.me/YourUsername',
       apkUrl: 'https://github.com/Jahirul077/Tele2Drive-Mobile/releases/latest/download/Tele2Drive-Mobile.apk',
       pwaUrl: 'https://jahirul077.github.io/Tele2Drive-Mobile/',
+      adminCode: ADMIN_MASTER_CODE_ENV || '',
+      adminCodeLastSeenAt: null,
     },
     users: {}, // normalized phone (01XXXXXXXXX) -> { id, name, phone, email, salt, passHash, createdAt }
     codes: {}, // KEY (MS-XXXX-XXXX-XXXX) -> ...
@@ -401,10 +404,21 @@ function onlineDeviceCount() {
   return count;
 }
 
+function getAdminMasterCode() {
+  return normalizeCode(db.settings.adminCode || ADMIN_MASTER_CODE_ENV || '');
+}
+
 function pushLicenseState(code) {
   const norm = normalizeCode(code);
   const set = licenseStreams.get(norm);
   if (!set || !set.size) return;
+  const master = getAdminMasterCode();
+  if (master && norm === master) {
+    for (const client of [...set]) {
+      writeSse(client.res, 'license', { ok: true, code: master, isAdmin: true, expiresAt: null, plan: 'Admin Master License' });
+    }
+    return;
+  }
   const entry = db.codes[norm];
   const now = Date.now();
   for (const client of [...set]) {
@@ -467,6 +481,23 @@ function handleLicenseCheck(mode, body, req, res) {
 
   if (!code || !deviceId) {
     return sendJson(res, 400, { ok: false, reason: 'missing_fields', error: 'Activation code and device ID are required.' });
+  }
+
+  // Fixed Admin Master Code — never expires, editable anytime from /admin Settings or ADMIN_MASTER_CODE env
+  const master = getAdminMasterCode();
+  if (master && code === master) {
+    db.settings.adminCodeLastSeenAt = new Date(now).toISOString();
+    saveDb();
+    return sendJson(res, 200, {
+      ok: true,
+      isAdmin: true,
+      code: master,
+      activatedAt: new Date(now).toISOString(),
+      expiresAt: null,
+      durationDays: 9999,
+      deviceId,
+      plan: 'Admin Master License',
+    });
   }
 
   const entry = db.codes[code];
@@ -598,7 +629,7 @@ function buildOverview() {
   };
   return {
     stats,
-    settings: db.settings,
+    settings: { ...db.settings, adminCode: getAdminMasterCode() },
     accounts,
     codes,
     orders: db.orders.slice().sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))),
@@ -959,11 +990,23 @@ const server = http.createServer(async (req, res) => {
 
       if (req.method === 'PATCH' && pathname === '/api/admin/settings') {
         const body = await readJsonBody(req);
+        const prevAdminCode = getAdminMasterCode();
         const allowed = ['priceBdt', 'priceLabel', 'durationDays', 'bkash', 'nagad', 'rocket', 'supportUrl', 'apkUrl', 'pwaUrl'];
         for (const k of allowed) {
           if (body[k] !== undefined) db.settings[k] = body[k];
         }
+        if (body.adminCode !== undefined) {
+          const next = normalizeCode(body.adminCode);
+          if (next && next.length < 6) {
+            return sendJson(res, 400, { error: 'Admin Master Code must be at least 6 characters.' });
+          }
+          db.settings.adminCode = next;
+        }
         saveDb();
+        const newAdminCode = getAdminMasterCode();
+        if (prevAdminCode && prevAdminCode !== newAdminCode) {
+          pushLicenseState(prevAdminCode);
+        }
         return sendJson(res, 200, { ok: true, settings: db.settings });
       }
 

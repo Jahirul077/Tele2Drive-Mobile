@@ -202,6 +202,9 @@
           <label class="field">Support Link (Telegram/WhatsApp) <input id="setSupport" /></label>
           <label class="field">APK Download URL <input id="setApk" /></label>
           <label class="field">iPhone Web App URL <input id="setPwa" /></label>
+          <label class="field">Admin Master Activation Code (private, never expires)
+            <input id="setAdminCode" class="mono" placeholder="e.g. MS-ADM-XXXX-XXXX" autocomplete="off" />
+          </label>
           <button class="btn primary" type="submit">Save Settings</button>
         </form>
         <div id="settingsMsg" style="margin-top:10px"></div>
@@ -330,6 +333,7 @@
       document.getElementById('setSupport').value = s.supportUrl || '';
       document.getElementById('setApk').value = s.apkUrl || '';
       document.getElementById('setPwa').value = s.pwaUrl || '';
+      document.getElementById('setAdminCode').value = s.adminCode || '';
     }
 
     function filteredCodes() {
@@ -655,6 +659,7 @@
             supportUrl: document.getElementById('setSupport').value.trim(),
             apkUrl: document.getElementById('setApk').value.trim(),
             pwaUrl: document.getElementById('setPwa').value.trim(),
+            adminCode: document.getElementById('setAdminCode').value.trim(),
           }),
         });
         msg.innerHTML = '<div class="notice ok">Settings saved!</div>';
