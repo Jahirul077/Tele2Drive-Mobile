@@ -42,7 +42,7 @@
       <div class="tabs">
         <button class="tab active" data-tab="codes">Users & Codes</button>
         <button class="tab" data-tab="orders" id="tabBtnOrders">Orders</button>
-        <button class="tab" data-tab="accounts">Accounts</button>
+        <button class="tab" data-tab="accounts" id="tabBtnAccounts">Accounts</button>
         <button class="tab" data-tab="attempts">Blocked Attempts</button>
         <button class="tab" data-tab="settings">Settings</button>
       </div>
@@ -137,6 +137,7 @@
       <!-- Registered Customer Accounts Tab -->
       <div id="tab-accounts" class="card hidden">
         <h3>Registered Website Accounts</h3>
+        <div id="resetCodeBox" class="notice ok hidden" style="margin-bottom:10px"></div>
         <div class="table-wrap">
           <table>
             <thead>
@@ -147,6 +148,7 @@
                 <th>Orders</th>
                 <th>Activation Code</th>
                 <th>Joined</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody id="accountsBody"></tbody>
@@ -249,6 +251,13 @@
                 banner.textContent = `NEW PAYMENT ORDER: ${p.name || ''} — ৳${p.amount || 500} (TrxID: ${p.trxId || ''}). Match SMS before approving!`;
                 banner.classList.remove('hidden');
               }
+            } else if (p.type === 'reset_requested') {
+              document.title = `(!) RESET REQ — MeghSilo Admin`;
+              const banner = document.getElementById('liveOrderAlert');
+              if (banner) {
+                banner.textContent = `PASSWORD RESET REQUEST: ${p.name || ''} (${p.phone || ''}). Open Accounts tab to generate a reset code.`;
+                banner.classList.remove('hidden');
+              }
             }
           } catch {}
           clearTimeout(refreshTimer);
@@ -317,6 +326,9 @@
       `;
       const ob = document.getElementById('tabBtnOrders');
       if (ob) ob.textContent = st.pendingOrders ? `Orders (${st.pendingOrders} New)` : 'Orders';
+      const resetPending = (overview?.accounts || []).filter((u) => u.hasResetPending).length;
+      const ab = document.getElementById('tabBtnAccounts');
+      if (ab) ab.textContent = resetPending ? `Accounts (${resetPending} Reset)` : 'Accounts';
       renderCodes();
       renderOrders();
       renderAccounts();
@@ -522,15 +534,37 @@
     function renderAccounts() {
       document.getElementById('accountsBody').innerHTML = (overview?.accounts || []).map((u) => `
         <tr>
-          <td><b>${esc(u.name)}</b></td>
+          <td><b>${esc(u.name)}</b>${u.hasResetPending ? ' <span class="badge pending">RESET REQ</span>' : ''}</td>
           <td class="mono">${esc(u.phone)}</td>
           <td>${esc(u.email || '-')}</td>
           <td>${u.orderCount}${u.pendingCount ? ` <span class="badge pending">${u.pendingCount} pending</span>` : ''}</td>
           <td class="mono">${u.activeCode ? esc(u.activeCode) : '<span class="muted">None</span>'}</td>
           <td>${fmt(u.createdAt)}</td>
+          <td style="white-space:nowrap">
+            <div class="row" style="gap:4px">
+              <button class="btn small secondary" onclick="genResetCode('${esc(u.phone)}')">Reset Code</button>
+              <button class="btn small primary" onclick="setTempPass('${esc(u.phone)}')">Set Pass</button>
+            </div>
+          </td>
         </tr>
-      `).join('') || '<tr><td colspan="6" class="muted">No registered customer accounts yet.</td></tr>';
+      `).join('') || '<tr><td colspan="7" class="muted">No registered customer accounts yet.</td></tr>';
     }
+
+    window.genResetCode = async (phone) => {
+      const res = await api(`/api/admin/accounts/${encodeURIComponent(phone)}/reset-password`, { method: 'POST', body: JSON.stringify({}) });
+      const box = document.getElementById('resetCodeBox');
+      box.innerHTML = `One-time Reset Code for <b>${esc(phone)}</b> (valid 24h): <b class="mono">${esc(res.resetCode)}</b> — Send this to the user so they can set a new password.`;
+      box.classList.remove('hidden');
+      await loadOverview();
+    };
+
+    window.setTempPass = async (phone) => {
+      const pw = prompt(`Set new temporary password for ${phone} (min 6 chars):`);
+      if (!pw) return;
+      await api(`/api/admin/accounts/${encodeURIComponent(phone)}/reset-password`, { method: 'POST', body: JSON.stringify({ newPassword: pw }) });
+      alert(`Password updated for ${phone}!`);
+      await loadOverview();
+    };
 
     function renderAttempts() {
       const reason = document.getElementById('attemptReason').value;

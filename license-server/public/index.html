@@ -57,7 +57,26 @@
           <label class="field">Phone Number (11 digits) <input id="loginPhone" required placeholder="01XXXXXXXXX" inputmode="tel" /></label>
           <label class="field">Password <input id="loginPass" type="password" required placeholder="Your password" /></label>
           <button class="btn primary full" type="submit">Sign In to My Account</button>
+          <button class="btn secondary small" id="btnShowForgot" type="button" style="align-self:center">Forgot Password?</button>
         </form>
+
+        <div id="forgotWrap" class="stack hidden">
+          <form id="reqResetForm" class="stack">
+            <p style="margin:0"><b>1. Request Reset Code</b> — Admin will verify you and send a one-time code.</p>
+            <label class="field">Phone Number (11 digits) <input id="rstReqPhone" required placeholder="01XXXXXXXXX" inputmode="tel" /></label>
+            <label class="field">Last TrxID or Note (optional) <input id="rstReqNote" placeholder="Helps admin verify faster" /></label>
+            <button class="btn secondary full" type="submit">Request Password Reset</button>
+          </form>
+          <hr style="border:0;border-top:1px solid var(--border);margin:4px 0" />
+          <form id="doResetForm" class="stack">
+            <p style="margin:0"><b>2. Already have a Reset Code?</b></p>
+            <label class="field">Phone Number <input id="rstPhone" required placeholder="01XXXXXXXXX" inputmode="tel" /></label>
+            <label class="field">One-Time Reset Code <input id="rstCode" required placeholder="RST-XXXXXX" class="mono" autocomplete="off" /></label>
+            <label class="field">New Password (min 6 chars) <input id="rstNewPass" type="password" required minlength="6" placeholder="New password" /></label>
+            <button class="btn primary full" type="submit">Reset Password & Sign In</button>
+          </form>
+          <button class="btn secondary small" id="btnBackLogin" type="button" style="align-self:center">Back to Sign In</button>
+        </div>
 
         <form id="registerForm" class="stack hidden">
           <label class="field">Full Name <input id="regName" required minlength="2" placeholder="Your full name" /></label>
@@ -260,6 +279,7 @@
       document.getElementById('tabLogin').classList.add('active');
       document.getElementById('tabRegister').classList.remove('active');
       document.getElementById('loginForm').classList.remove('hidden');
+      document.getElementById('forgotWrap').classList.add('hidden');
       document.getElementById('registerForm').classList.add('hidden');
       document.getElementById('authMsg').innerHTML = '';
     });
@@ -267,8 +287,66 @@
       document.getElementById('tabRegister').classList.add('active');
       document.getElementById('tabLogin').classList.remove('active');
       document.getElementById('registerForm').classList.remove('hidden');
+      document.getElementById('forgotWrap').classList.add('hidden');
       document.getElementById('loginForm').classList.add('hidden');
       document.getElementById('authMsg').innerHTML = '';
+    });
+    document.getElementById('btnShowForgot').addEventListener('click', () => {
+      document.getElementById('loginForm').classList.add('hidden');
+      document.getElementById('forgotWrap').classList.remove('hidden');
+      document.getElementById('rstReqPhone').value = document.getElementById('loginPhone').value.trim();
+      document.getElementById('rstPhone').value = document.getElementById('loginPhone').value.trim();
+      document.getElementById('authMsg').innerHTML = '';
+    });
+    document.getElementById('btnBackLogin').addEventListener('click', () => {
+      document.getElementById('forgotWrap').classList.add('hidden');
+      document.getElementById('loginForm').classList.remove('hidden');
+      document.getElementById('authMsg').innerHTML = '';
+    });
+    document.getElementById('reqResetForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msg = document.getElementById('authMsg');
+      msg.innerHTML = '';
+      try {
+        const res = await fetch('/api/auth/request-reset', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phone: document.getElementById('rstReqPhone').value.trim(),
+            note: document.getElementById('rstReqNote').value.trim(),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Request failed');
+        document.getElementById('rstPhone').value = document.getElementById('rstReqPhone').value.trim();
+        msg.innerHTML = `<div class="notice ok">${esc(data.message)}</div>`;
+      } catch (err) {
+        msg.innerHTML = `<div class="notice err">${esc(err.message)}</div>`;
+      }
+    });
+    document.getElementById('doResetForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msg = document.getElementById('authMsg');
+      msg.innerHTML = '';
+      try {
+        const res = await fetch('/api/auth/reset-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phone: document.getElementById('rstPhone').value.trim(),
+            resetCode: document.getElementById('rstCode').value.trim(),
+            newPassword: document.getElementById('rstNewPass').value,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Reset failed');
+        userToken = data.token;
+        localStorage.setItem('meghsilo_user_token', userToken);
+        renderAccount(data);
+        startStream();
+      } catch (err) {
+        msg.innerHTML = `<div class="notice err">${esc(err.message)}</div>`;
+      }
     });
 
     document.getElementById('registerForm').addEventListener('submit', async (e) => {

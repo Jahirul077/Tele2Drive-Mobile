@@ -149,6 +149,7 @@ function defaultDb() {
     users: {}, // normalized phone (01XXXXXXXXX) -> { id, name, phone, email, salt, passHash, createdAt }
     codes: {}, // KEY (MS-XXXX-XXXX-XXXX) -> ...
     orders: [], // [{ id, name, phone, method, trxId, amount, status: pending|approved|rejected, code, reason, createdAt, updatedAt }]
+    resets: [], // [{ id, phone, name, note, status: pending|completed, createdAt }]
     attempts: [], // [{ at, code, deviceId, deviceName, platform, ip, reason }]
   };
 }
@@ -166,6 +167,7 @@ function ensureDb() {
       ...defaultDb(),
       ...parsed,
       users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
+      resets: Array.isArray(parsed.resets) ? parsed.resets : [],
       settings: { ...defaultDb().settings, ...(parsed.settings || {}) },
     };
   } catch {
@@ -609,6 +611,8 @@ function buildOverview() {
         orderCount: myOrders.length,
         pendingCount: myOrders.filter((o) => o.status === 'pending').length,
         activeCode: latestApproved?.code || null,
+        hasResetPending: (db.resets || []).some((r) => r.phone === normalizePhone(u.phone) && r.status === 'pending'),
+        resetCodeActive: !!(u.resetCode && u.resetExpiresAt && Date.now() < u.resetExpiresAt),
       };
     })
     .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
@@ -631,6 +635,7 @@ function buildOverview() {
     stats,
     settings: { ...db.settings, adminCode: getAdminMasterCode() },
     accounts,
+    resets: (db.resets || []).slice().sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))),
     codes,
     orders: db.orders.slice().sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))),
     attempts: db.attempts.slice(0, 300),
@@ -711,6 +716,70 @@ const server = http.createServer(async (req, res) => {
       if (!user || !verifyUserPassword(user, password)) {
         return sendJson(res, 401, { error: 'Invalid phone number or password.' });
       }
+      return sendJson(res, 200, { ok: true, token: createUserToken(user), ...buildUserAccountPayload(user) });
+    }
+    if (req.method === 'POST' && pathname === '/api/auth/request-reset') {
+      const body = await readJsonBody(req);
+      const phone = normalizePhone(body.phone);
+      const note = String(body.note || '').trim().slice(0, 120);
+      if (!isValidBdPhone(phone)) {
+        return sendJson(res, 400, { error: 'Enter a valid 11-digit BD phone number (01XXXXXXXXX).' });
+      }
+      const user = db.users[phone];
+      if (user) {
+        if (!Array.isArray(db.resets)) db.resets = [];
+        // Replace older pending request for same phone
+        db.resets = db.resets.filter((r) => !(r.phone === phone && r.status === 'pending'));
+        db.resets.unshift({
+          id: `RST-${Date.now().toString(36).toUpperCase()}`,
+          phone,
+          name: user.name,
+          note,
+          status: 'pending',
+          createdAt: new Date().toISOString(),
+        });
+        if (db.resets.length > 200) db.resets.length = 200;
+        saveDb();
+        pushAdminEvent('reset_requested', { phone, name: user.name });
+        notifyAdminTelegram(
+          `Password Reset Request\nUser: ${user.name} (${phone})${note ? `\nNote/TrxID: ${note}` : ''}\n\nOpen /admin → Accounts to generate a reset code.`
+        ).catch(() => {});
+      }
+      // Generic message prevents revealing whether a phone number is registered
+      return sendJson(res, 200, {
+        ok: true,
+        message: 'If an account exists for this number, your reset request has been sent to the admin. Contact the admin to receive your one-time Reset Code.',
+      });
+    }
+    if (req.method === 'POST' && pathname === '/api/auth/reset-password') {
+      const body = await readJsonBody(req);
+      const phone = normalizePhone(body.phone);
+      const resetCode = normalizeCode(body.resetCode);
+      const newPassword = String(body.newPassword || '');
+      if (!isValidBdPhone(phone)) return sendJson(res, 400, { error: 'Enter a valid 11-digit phone number.' });
+      if (!resetCode) return sendJson(res, 400, { error: 'Enter the Reset Code from the admin.' });
+      if (newPassword.length < 6) return sendJson(res, 400, { error: 'New password must be at least 6 characters.' });
+      const user = db.users[phone];
+      if (!user || !user.resetCode || !user.resetExpiresAt || Date.now() > user.resetExpiresAt) {
+        return sendJson(res, 400, { error: 'Invalid or expired reset code. Ask admin for a new code.' });
+      }
+      const a = Buffer.from(resetCode);
+      const b = Buffer.from(String(user.resetCode));
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        return sendJson(res, 400, { error: 'Invalid or expired reset code. Ask admin for a new code.' });
+      }
+      const { salt, hash } = hashUserPassword(newPassword);
+      user.salt = salt;
+      user.passHash = hash;
+      delete user.resetCode;
+      delete user.resetExpiresAt;
+      if (Array.isArray(db.resets)) {
+        for (const r of db.resets) {
+          if (r.phone === phone && r.status === 'pending') r.status = 'completed';
+        }
+      }
+      saveDb();
+      pushAdminEvent('password_reset_done', { phone });
       return sendJson(res, 200, { ok: true, token: createUserToken(user), ...buildUserAccountPayload(user) });
     }
     if (req.method === 'GET' && pathname === '/api/me') {
@@ -980,6 +1049,42 @@ const server = http.createServer(async (req, res) => {
         pushOrderUpdate(order);
         pushAdminEvent('order_rejected', { orderId: order.id });
         return sendJson(res, 200, { ok: true, order });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/admin/overview-ping') {
+        return sendJson(res, 200, { ok: true });
+      }
+
+      const accResetMatch = pathname.match(/^\/api\/admin\/accounts\/([^/]+)\/reset-password$/);
+      if (req.method === 'POST' && accResetMatch) {
+        const phone = normalizePhone(decodeURIComponent(accResetMatch[1]));
+        const user = db.users[phone];
+        if (!user) return sendJson(res, 404, { error: 'Customer account not found.' });
+        const body = await readJsonBody(req);
+        if (body.newPassword) {
+          const pw = String(body.newPassword);
+          if (pw.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters.' });
+          const { salt, hash } = hashUserPassword(pw);
+          user.salt = salt;
+          user.passHash = hash;
+          delete user.resetCode;
+          delete user.resetExpiresAt;
+          if (Array.isArray(db.resets)) {
+            for (const r of db.resets) {
+              if (r.phone === phone && r.status === 'pending') r.status = 'completed';
+            }
+          }
+          saveDb();
+          pushAdminEvent('password_reset_done', { phone });
+          return sendJson(res, 200, { ok: true, mode: 'direct' });
+        }
+        // Generate single-use 24h Reset Code (safe to share over call/WhatsApp)
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        const code = 'RST-' + [...crypto.randomBytes(6)].map((b) => chars[b % chars.length]).join('');
+        user.resetCode = code;
+        user.resetExpiresAt = Date.now() + 24 * 60 * 60 * 1000;
+        saveDb();
+        return sendJson(res, 200, { ok: true, mode: 'code', resetCode: code, expiresAt: new Date(user.resetExpiresAt).toISOString() });
       }
 
       if (req.method === 'DELETE' && pathname === '/api/admin/attempts') {
