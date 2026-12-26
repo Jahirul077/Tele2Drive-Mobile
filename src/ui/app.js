@@ -32,6 +32,12 @@ let pendingRender = false;
 let lastScrollTop = 0;
 let thumbObserver = null;
 let lastRenderSig = '';
+let lastContentSig = '';
+let lastModalRef = null;
+let lastModalKind = '';
+let lastRenderedPath = '/';
+let lastRenderedTab = 'files';
+let searchDebounce = null;
 
 function displayChannelTitle(title) {
   const t = String(title || '').trim();
@@ -391,7 +397,7 @@ function renderFilesTab() {
           .map((n) => {
             const name = baseOf(n.path);
             if (n.type === 'dir') {
-              const count = engine.index.list(n.path).length;
+              const count = engine.index.childCount(n.path);
               const isHid = engine.isHidden(n.path);
               return `
                 <div class="file-item" data-open-dir="${esc(n.path)}">
@@ -716,7 +722,7 @@ function renderSettingsTab() {
           ? `<div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.5.0')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.5.1')}</small>
       </div>
       <p>
         ${
@@ -859,7 +865,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>About MeghSilo</h2>
-      <p>Version 0.5.0${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
+      <p>Version 0.5.1${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }
@@ -1005,64 +1011,176 @@ function renderModal() {
   return '';
 }
 
-function renderMain() {
-  const activeTx = (state.transfers || []).some((t) => t.status === 'active');
+function getTabHtml() {
+  if (activeTab === 'files') return renderFilesTab();
+  if (activeTab === 'transfers') return renderTransfersTab();
+  if (activeTab === 'sync') return renderSyncTab();
+  return renderSettingsTab();
+}
+
+function getHeaderInfo() {
   const title = activeTab === 'files' ? 'MeghSilo' : activeTab === 'transfers' ? 'Transfers' : activeTab === 'sync' ? 'Sync' : 'Settings';
   const subtitle = state.connecting
     ? (state.offline ? 'Offline · showing cached files' : 'Connecting...')
     : state.user?.name
       ? `${state.user.name} · ${displayChannelTitle(state.channel?.title)}`
       : 'Connected';
+  const showBack = activeTab === 'files' && currentPath !== '/' && !searchQuery;
+  return { title, subtitle, showBack };
+}
 
-  const tabHtml =
-    activeTab === 'files'
-      ? renderFilesTab()
-      : activeTab === 'transfers'
-        ? renderTransfersTab()
-        : activeTab === 'sync'
-          ? renderSyncTab()
-          : renderSettingsTab();
+function ensureMainShell() {
+  let shell = document.getElementById('mainShell');
+  if (shell) return shell;
 
-  return `
-    <div class="shell">
+  lastContentSig = '';
+  lastModalRef = null;
+  lastModalKind = '';
+
+  root.innerHTML = `
+    <div class="shell" id="mainShell">
       <div class="topbar">
-        ${
-          activeTab === 'files' && currentPath !== '/' && !searchQuery
-            ? `<button class="icon-btn" id="btnGoUp" aria-label="Back">${icons.back}</button>`
-            : `<img src="./icon.png" alt="" style="width:28px;height:28px;border-radius:7px" />`
-        }
+        <span id="topbarLeading" style="display:contents"></span>
         <div class="brand">
           <div class="brand-text">
-            <b>${title}</b>
-            <small>${esc(subtitle)}</small>
+            <b id="topbarTitle">MeghSilo</b>
+            <small id="topbarSub"></small>
           </div>
         </div>
-        <button class="icon-btn ${state.sync?.running ? 'spinning' : ''}" id="btnTopSync" aria-label="Sync">${icons.sync}</button>
+        <button class="icon-btn" id="btnTopSync" aria-label="Sync">${icons.sync}</button>
       </div>
 
-      <div class="content with-nav">${renderUpdateBanner()}${tabHtml}</div>
+      <div class="content with-nav" id="contentArea"></div>
 
-      ${activeTab === 'files' ? `<button class="fab" id="btnFab" aria-label="Add">${icons.plus}</button>` : ''}
+      <button class="fab" id="btnFab" aria-label="Add">${icons.plus}</button>
 
-      <nav class="bottom-nav">
-        <button class="nav-btn ${activeTab === 'files' ? 'active' : ''}" data-tab="files">${icons.folder}<span>Files</span></button>
-        <button class="nav-btn ${activeTab === 'transfers' ? 'active' : ''}" data-tab="transfers">
-          ${activeTx ? '<span class="nav-dot"></span>' : ''}
-          ${icons.transfer}<span>Transfers</span>
-        </button>
-        <button class="nav-btn ${activeTab === 'sync' ? 'active' : ''}" data-tab="sync">${icons.sync}<span>Sync</span></button>
-        <button class="nav-btn ${activeTab === 'settings' ? 'active' : ''}" data-tab="settings">${icons.settings}<span>Settings</span></button>
+      <nav class="bottom-nav" id="bottomNav">
+        <button class="nav-btn" data-tab="files">${icons.folder}<span>Files</span></button>
+        <button class="nav-btn" data-tab="transfers">${icons.transfer}<span>Transfers</span></button>
+        <button class="nav-btn" data-tab="sync">${icons.sync}<span>Sync</span></button>
+        <button class="nav-btn" data-tab="settings">${icons.settings}<span>Settings</span></button>
       </nav>
     </div>
     <input type="file" id="hiddenFileInput" class="hidden" multiple />
     <input type="file" id="hiddenMediaInput" class="hidden" multiple accept="image/*,video/*" />
-    ${renderModal()}
+    <div id="modalHost"></div>
   `;
+
+  shell = document.getElementById('mainShell');
+  const contentEl = document.getElementById('contentArea');
+
+  // One-time delegated shell listeners (zero re-binding when opening folders!)
+  document.getElementById('topbarLeading')?.addEventListener('click', (e) => {
+    if (!e.target.closest('#btnGoUp')) return;
+    const i = currentPath.lastIndexOf('/');
+    currentPath = i <= 0 ? '/' : currentPath.slice(0, i);
+    lastScrollTop = 0;
+    render();
+  });
+  document.getElementById('btnTopSync')?.addEventListener('click', async () => {
+    try {
+      await engine.syncAll();
+      toast('Synced with Telegram.');
+    } catch (e) {
+      toast(e.message, true);
+    }
+  });
+  document.getElementById('btnFab')?.addEventListener('click', () => {
+    modal = { kind: 'fab' };
+    render();
+  });
+  document.getElementById('bottomNav')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-tab]');
+    if (!btn) return;
+    const nextTab = btn.dataset.tab;
+    if (nextTab === activeTab) return;
+    activeTab = nextTab;
+    lastScrollTop = 0;
+    render();
+  });
+  document.getElementById('hiddenFileInput')?.addEventListener('change', (e) => handlePickedFiles(e.target.files));
+  document.getElementById('hiddenMediaInput')?.addEventListener('change', (e) => handlePickedFiles(e.target.files));
+
+  // Single delegated handler for all folder/file/breadcrumb/menu taps inside #contentArea
+  contentEl?.addEventListener('click', (e) => {
+    const menuBtn = e.target.closest('[data-node-menu]');
+    if (menuBtn) {
+      e.stopPropagation();
+      const n = engine.index.get(menuBtn.dataset.nodeMenu);
+      if (n) {
+        modal = { kind: 'node', node: n };
+        render();
+      }
+      return;
+    }
+    const navBtn = e.target.closest('[data-nav]');
+    if (navBtn) {
+      const nextPath = navBtn.dataset.nav;
+      if (nextPath !== currentPath) {
+        currentPath = nextPath;
+        lastScrollTop = 0;
+        render();
+      }
+      return;
+    }
+    const dirEl = e.target.closest('[data-open-dir]');
+    if (dirEl) {
+      currentPath = dirEl.dataset.openDir;
+      searchQuery = '';
+      lastScrollTop = 0;
+      render();
+      return;
+    }
+    const fileEl = e.target.closest('[data-open-file]');
+    if (fileEl) {
+      const n = engine.index.get(fileEl.dataset.openFile);
+      if (n) openPreview(n);
+    }
+  });
+
+  contentEl?.addEventListener('scroll', () => {
+    lastScrollTop = contentEl.scrollTop;
+    isScrolling = true;
+    clearTimeout(scrollEndTimer);
+    scrollEndTimer = setTimeout(() => {
+      isScrolling = false;
+      if (pendingRender) {
+        pendingRender = false;
+        render();
+      }
+    }, 240);
+  }, { passive: true });
+
+  return shell;
 }
 
-function computeRenderSig() {
+function updateShellChrome() {
+  const { title, subtitle, showBack } = getHeaderInfo();
+  const titleEl = document.getElementById('topbarTitle');
+  if (titleEl && titleEl.textContent !== title) titleEl.textContent = title;
+  const subEl = document.getElementById('topbarSub');
+  if (subEl && subEl.textContent !== subtitle) subEl.textContent = subtitle;
+  const lead = document.getElementById('topbarLeading');
+  if (lead) {
+    const mode = showBack ? 'back' : 'logo';
+    if (lead.dataset.mode !== mode) {
+      lead.dataset.mode = mode;
+      lead.innerHTML = showBack
+        ? `<button class="icon-btn" id="btnGoUp" aria-label="Back">${icons.back}</button>`
+        : `<img src="./icon.png" alt="" style="width:28px;height:28px;border-radius:7px" />`;
+    }
+  }
+  const fab = document.getElementById('btnFab');
+  if (fab) fab.classList.toggle('hidden', activeTab !== 'files');
+  document.querySelectorAll('#bottomNav [data-tab]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === activeTab);
+  });
+  updateLiveIndicators();
+}
+
+function computeContentSig() {
   const s = state;
-  const base = `${s.status}|${s.connecting}|${s.offline}|${activeTab}|${!!modal}|${modal?.kind || ''}|${busyFlag}|${s.updater?.showBanner}|${s.updater?.showUpdatedNotice}|${s.updater?.justUpdatedVersion || ''}|${s.updater?.lastUpdatedAt || 0}|${s.updater?.downloading}|${s.updater?.progress?.pct || 0}|${s.updater?.needPermission}|${s.updater?.lastError || ''}`;
+  const base = `${s.status}|${s.connecting}|${s.offline}|${activeTab}|${busyFlag}|${s.updater?.showBanner}|${s.updater?.showUpdatedNotice}|${s.updater?.justUpdatedVersion || ''}|${s.updater?.lastUpdatedAt || 0}|${s.updater?.downloading}|${s.updater?.progress?.pct || 0}|${s.updater?.needPermission}|${s.updater?.lastError || ''}`;
   if (s.status !== 'connected') return base + `|${loginMode}|${!!s.qr?.dataUrl}|${s.apiSource}`;
   if (activeTab === 'files') {
     return `${base}|${currentPath}|${searchQuery}|${viewMode}|${sortMode}|${themeMode}|${s.security?.hiddenUnlocked}|${(s.security?.hiddenFolders || []).join(',')}|${s.stats?.files || 0}|${s.stats?.dirs || 0}|${s.stats?.bytes || 0}|${s.crypto?.needsPassword}|${s.user?.name || ''}|${s.channel?.title || ''}`;
@@ -1077,6 +1195,10 @@ function computeRenderSig() {
   }
   // settings
   return `${base}|${themeMode}|${s.security?.appLockEnabled}|${s.security?.hiddenUnlocked}|${(s.security?.hiddenFolders || []).length}|${s.user?.name || ''}|${s.channel?.title || ''}|${s.stats?.bytes || 0}|${s.cache?.bytes || 0}|${s.cache?.count || 0}|${s.crypto?.enabled}|${s.crypto?.unlocked}|${s.crypto?.exists}|${s.updater?.checking}|${s.updater?.lastCheck}|${s.updater?.available?.tag || ''}|${(s.log || []).length}`;
+}
+
+function computeRenderSig() {
+  return `${computeContentSig()}|${!!modal}|${modal?.kind || ''}`;
 }
 
 function updateLiveIndicators() {
@@ -1099,83 +1221,96 @@ function updateLiveIndicators() {
 function render(force = false) {
   const sig = computeRenderSig();
   if (!force && sig === lastRenderSig && root.firstElementChild) {
-    // Skip full DOM rebuild — just update spinner & active transfer dot in-place (zero flicker!)
+    // Skip DOM rebuild — just update spinner & active transfer dot in-place (zero flicker!)
     updateLiveIndicators();
     return;
   }
   lastRenderSig = sig;
 
-  // Preserve scroll position & input focus across background re-renders
-  const prevContent = root.querySelector('.content');
-  if (prevContent) lastScrollTop = prevContent.scrollTop;
-  const activeId = document.activeElement?.id || null;
-  const prevSearchFocused = activeId === 'inpSearch';
-  const prevBackupDestFocused = activeId === 'inpBackupDest';
-  const prevBackupDestVal = prevBackupDestFocused ? document.activeElement.value : null;
-  const prevCaret = (prevSearchFocused || prevBackupDestFocused) ? document.activeElement.selectionStart : null;
-
-  if (thumbObserver && (state.status !== 'connected' || activeTab !== 'files')) {
-    thumbObserver.disconnect();
-    thumbObserver = null;
-  }
-
   if (state.status === 'booting') {
+    lastContentSig = '';
     root.innerHTML = `<div class="shell"><div class="content" style="display:grid;place-items:center"><div style="text-align:center"><img src="./icon.png" width="64" height="64"/><p class="muted">Starting MeghSilo...</p></div></div></div>`;
     return;
   }
   if (state.status === 'no-key' || modal?.kind === 'apikey') {
+    lastContentSig = '';
+    if (thumbObserver) { thumbObserver.disconnect(); thumbObserver = null; }
     root.innerHTML = renderApiSetup(modal?.kind === 'apikey');
     bindEvents();
     return;
   }
   if (state.status !== 'connected') {
+    lastContentSig = '';
+    if (thumbObserver) { thumbObserver.disconnect(); thumbObserver = null; }
     root.innerHTML = renderLogin();
     bindEvents();
     return;
   }
-  root.innerHTML = renderMain();
-  bindEvents();
 
-  const nextContent = root.querySelector('.content');
-  if (nextContent) {
-    nextContent.scrollTop = lastScrollTop;
-    nextContent.addEventListener('scroll', () => {
-      lastScrollTop = nextContent.scrollTop;
-      isScrolling = true;
-      clearTimeout(scrollEndTimer);
-      scrollEndTimer = setTimeout(() => {
-        isScrolling = false;
-        if (pendingRender) {
-          pendingRender = false;
-          render();
-        }
-      }, 260);
-    }, { passive: true });
+  // Fast persistent-shell path: keep topbar, bottom nav, FAB & inputs mounted!
+  ensureMainShell();
+  updateShellChrome();
+
+  const contentSig = computeContentSig();
+  const contentEl = document.getElementById('contentArea');
+  const modalHost = document.getElementById('modalHost');
+  const navChanged = activeTab !== lastRenderedTab || currentPath !== lastRenderedPath;
+
+  if (navChanged) {
+    engine.clearThumbQueue();
+    if (thumbObserver) { thumbObserver.disconnect(); thumbObserver = null; }
+    lastRenderedTab = activeTab;
+    lastRenderedPath = currentPath;
   }
 
-  // Lazy-load image & video thumbnails right in the List / Grid view
-  setupThumbLoader(nextContent);
+  if ((force || contentSig !== lastContentSig) && contentEl) {
+    const activeId = document.activeElement?.id || null;
+    const prevSearchFocused = activeId === 'inpSearch';
+    const prevBackupDestFocused = activeId === 'inpBackupDest';
+    const prevBackupDestVal = prevBackupDestFocused ? document.activeElement.value : null;
+    const prevCaret = (prevSearchFocused || prevBackupDestFocused) ? document.activeElement.selectionStart : null;
+    if (!navChanged) lastScrollTop = contentEl.scrollTop;
 
-  if (prevSearchFocused) {
-    const inp = document.getElementById('inpSearch');
-    if (inp) {
-      inp.focus();
-      if (prevCaret !== null) inp.setSelectionRange(prevCaret, prevCaret);
+    lastContentSig = contentSig;
+    contentEl.innerHTML = `${renderUpdateBanner()}${getTabHtml()}`;
+    contentEl.scrollTop = navChanged ? 0 : lastScrollTop;
+
+    bindEvents({ contentOnly: true });
+
+    if (activeTab === 'files') {
+      setupThumbLoader(contentEl);
     }
-  } else if (prevBackupDestFocused) {
-    const inp = document.getElementById('inpBackupDest');
-    if (inp) {
-      if (prevBackupDestVal !== null) inp.value = prevBackupDestVal;
-      inp.focus();
-      if (prevCaret !== null) inp.setSelectionRange(prevCaret, prevCaret);
+
+    if (prevSearchFocused) {
+      const inp = document.getElementById('inpSearch');
+      if (inp) {
+        inp.focus();
+        if (prevCaret !== null) inp.setSelectionRange(prevCaret, prevCaret);
+      }
+    } else if (prevBackupDestFocused) {
+      const inp = document.getElementById('inpBackupDest');
+      if (inp) {
+        if (prevBackupDestVal !== null) inp.value = prevBackupDestVal;
+        inp.focus();
+        if (prevCaret !== null) inp.setSelectionRange(prevCaret, prevCaret);
+      }
     }
+  }
+
+  const nextKind = modal?.kind || '';
+  if (modalHost && (force || modal !== lastModalRef || nextKind !== lastModalKind)) {
+    lastModalRef = modal;
+    lastModalKind = nextKind;
+    modalHost.innerHTML = renderModal();
+    if (modal) bindEvents({ modalOnly: true });
   }
 }
 
-function applyThumbToEl(el, url) {
+function applyThumbToEl(el, url, isFresh = false) {
   if (!el || !url || !document.body.contains(el)) return;
   const mode = el.dataset.thumbMode;
   el.removeAttribute('data-thumb-path');
+  const cls = isFresh ? ' is-fresh' : '';
   if (mode === 'grid') {
     const fallback = el.querySelector('.grid-fallback');
     if (fallback) fallback.remove();
@@ -1183,9 +1318,10 @@ function applyThumbToEl(el, url) {
     img.src = url;
     img.alt = '';
     img.decoding = 'async';
+    if (isFresh) img.className = 'is-fresh';
     el.prepend(img);
   } else {
-    el.innerHTML = `<img class="file-thumb-img" src="${url}" alt="" decoding="async" />`;
+    el.innerHTML = `<img class="file-thumb-img${cls}" src="${url}" alt="" decoding="async" />`;
   }
 }
 
@@ -1194,7 +1330,7 @@ function setupThumbLoader(scrollRoot) {
     thumbObserver.disconnect();
     thumbObserver = null;
   }
-  const nodes = root.querySelectorAll('[data-thumb-path]');
+  const nodes = scrollRoot.querySelectorAll('[data-thumb-path]');
   if (!nodes.length) return;
 
   const loadEl = (el) => {
@@ -1202,8 +1338,9 @@ function setupThumbLoader(scrollRoot) {
     if (!path) return;
     const node = engine.index.get(path);
     if (!node) return;
-    engine.loadThumbUrl(node).then((url) => {
-      if (url) applyThumbToEl(el, url);
+    const alreadyMem = !!engine.peekThumbUrl(node);
+    engine.loadThumbUrl(node, () => document.body.contains(el)).then((url) => {
+      if (url) applyThumbToEl(el, url, !alreadyMem);
     }).catch(() => {});
   };
 
@@ -1218,7 +1355,7 @@ function setupThumbLoader(scrollRoot) {
       thumbObserver.unobserve(entry.target);
       loadEl(entry.target);
     }
-  }, { root: scrollRoot || null, rootMargin: '160px 0px' });
+  }, { root: scrollRoot || null, rootMargin: '120px 0px' });
 
   nodes.forEach((el) => thumbObserver.observe(el));
 }
@@ -1276,12 +1413,20 @@ async function handlePickedFiles(files) {
   }
 }
 
-function bindEvents() {
+function bindEvents({ contentOnly = false, modalOnly = false } = {}) {
   const on = (id, ev, fn) => {
     const el = document.getElementById(id);
     if (el) el.addEventListener(ev, fn);
   };
+  const bindEnter = (id, btnId) => {
+    const inp = document.getElementById(id);
+    if (inp) inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); document.getElementById(btnId)?.click(); }
+    });
+  };
 
+  if (!modalOnly) {
+  if (!contentOnly) {
   // API key form
   on('btnCancelKey', 'click', closeModal);
   on('btnSaveKey', 'click', async () => {
@@ -1374,36 +1519,15 @@ function bindEvents() {
       render();
     }
   });
-
-  // Topbar / Bottom Nav
-  on('btnGoUp', 'click', () => {
-    const i = currentPath.lastIndexOf('/');
-    currentPath = i <= 0 ? '/' : currentPath.slice(0, i);
-    lastScrollTop = 0;
-    render();
-  });
-  on('btnTopSync', 'click', async () => {
-    try {
-      await engine.syncAll();
-      toast('Synced with Telegram.');
-    } catch (e) {
-      toast(e.message, true);
-    }
-  });
-  document.querySelectorAll('[data-tab]').forEach((b) =>
-    b.addEventListener('click', () => {
-      activeTab = b.dataset.tab;
-      lastScrollTop = 0;
-      render();
-    })
-  );
+  }
 
   // Files
   const searchEl = document.getElementById('inpSearch');
   if (searchEl) {
     searchEl.addEventListener('input', () => {
       searchQuery = searchEl.value;
-      render();
+      clearTimeout(searchDebounce);
+      searchDebounce = setTimeout(() => render(), 60);
     });
   }
   on('btnClearSearch', 'click', () => {
@@ -1411,17 +1535,9 @@ function bindEvents() {
     lastScrollTop = 0;
     render();
   });
-  const bindEnter = (id, btnId) => {
-    const inp = document.getElementById(id);
-    if (inp) inp.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); document.getElementById(btnId)?.click(); }
-    });
-  };
   bindEnter('inpPhone', 'btnSendCode');
   bindEnter('inpCode', 'btnVerifyCode');
   bindEnter('inp2fa', 'btnVerify2fa');
-  bindEnter('inpPrompt', 'btnModalOk');
-  bindEnter('inpPrompt2', 'btnModalOk');
   bindEnter('inpApiHash', 'btnSaveKey');
 
   on('btnToggleView', 'click', () => {
@@ -1441,47 +1557,6 @@ function bindEvents() {
     activeTab = 'settings';
     render();
   });
-  document.querySelectorAll('[data-nav]').forEach((el) =>
-    el.addEventListener('click', () => {
-      currentPath = el.dataset.nav;
-      lastScrollTop = 0;
-      render();
-    })
-  );
-  document.querySelectorAll('[data-open-dir]').forEach((el) =>
-    el.addEventListener('click', (e) => {
-      if (e.target.closest('[data-node-menu]')) return;
-      currentPath = el.dataset.openDir;
-      searchQuery = '';
-      lastScrollTop = 0;
-      render();
-    })
-  );
-  document.querySelectorAll('[data-open-file]').forEach((el) =>
-    el.addEventListener('click', (e) => {
-      if (e.target.closest('[data-node-menu]')) return;
-      const n = engine.index.get(el.dataset.openFile);
-      if (n) openPreview(n);
-    })
-  );
-  document.querySelectorAll('[data-node-menu]').forEach((el) =>
-    el.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const n = engine.index.get(el.dataset.nodeMenu);
-      if (n) {
-        modal = { kind: 'node', node: n };
-        render();
-      }
-    })
-  );
-
-  // FAB & Uploads
-  on('btnFab', 'click', () => {
-    modal = { kind: 'fab' };
-    render();
-  });
-  on('hiddenFileInput', 'change', (e) => handlePickedFiles(e.target.files));
-  on('hiddenMediaInput', 'change', (e) => handlePickedFiles(e.target.files));
 
   // Transfers
   on('btnClearTransfers', 'click', () => {
@@ -1791,8 +1866,12 @@ function bindEvents() {
     };
     render();
   });
+  } // end if (!modalOnly)
 
+  if (modalOnly || !contentOnly) {
   // Modal Overlay & Actions
+  bindEnter('inpPrompt', 'btnModalOk');
+  bindEnter('inpPrompt2', 'btnModalOk');
   on('modalOverlay', 'click', (e) => {
     if (e.target.id === 'modalOverlay') closeModal();
   });
@@ -1939,6 +2018,7 @@ function bindEvents() {
       toast(e.message, true);
     }
   });
+  } // end if (modalOnly || !contentOnly)
 }
 
 export async function startApp() {

@@ -23,6 +23,9 @@ assert.equal(json.app, 'xerife-teledisco');
 assert.equal(json.version, 1);
 assert.equal(idx.stats().files, 1);
 assert.equal(idx.stats().dirs, 1);
+assert.equal(idx.childCount('/Documents'), 1);
+assert.equal(idx.childCount('/Missing'), 0);
+assert.equal(idx.detailedStats(), idx.detailedStats()); // cached by rev
 assert.equal(idx.search('hello').length, 1);
 
 idx.move('/Documents/hello.txt', '/Documents/renamed.txt', false);

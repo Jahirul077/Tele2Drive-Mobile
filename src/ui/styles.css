@@ -934,17 +934,15 @@ button, .file-item, .grid-tile, .crumb, .nav-btn, .sheet-action {
 }
 
 .file-item {
-  content-visibility: auto;
-  contain-intrinsic-size: 72px;
+  contain: layout style paint;
 }
 
 .grid-tile {
-  content-visibility: auto;
-  contain-intrinsic-size: 112px;
+  contain: layout style paint;
 }
 
-.file-thumb-img, .grid-tile img {
-  animation: thumbIn 0.18s ease-out;
+.file-thumb-img.is-fresh, .grid-tile img.is-fresh {
+  animation: thumbIn 0.14s ease-out;
 }
 
 .sheet {

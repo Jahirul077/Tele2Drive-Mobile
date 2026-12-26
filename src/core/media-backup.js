@@ -36,6 +36,7 @@ export class MediaBackupManager {
   constructor(engine) {
     this.e = engine;
     this.ledger = {};
+    this._pathToUri = new Map();
     this.albums = [];
     this.running = false;
     this.cancelled = false;
@@ -73,8 +74,16 @@ export class MediaBackupManager {
     };
   }
 
+  _rebuildPathIndex() {
+    this._pathToUri.clear();
+    for (const e of Object.values(this.ledger)) {
+      if (e && e.path && e.uri) this._pathToUri.set(e.path, e.uri);
+    }
+  }
+
   async init() {
     this.ledger = await this.e.storage.loadBackupLedger();
+    this._rebuildPathIndex();
     if (!isNativeMediaAvailable()) return;
     try {
       const st = await MediaBackup.checkStatus();
@@ -127,6 +136,7 @@ export class MediaBackupManager {
 
   async resetLedger() {
     this.ledger = {};
+    this._pathToUri.clear();
     this.forceReupload = true;
     await this.e.storage.saveBackupLedger(this.ledger);
     this.lastStatus = 'Backup history cleared. Tap Backup Now to re-upload clean copies.';
@@ -134,13 +144,13 @@ export class MediaBackupManager {
     this.e._emit();
   }
 
-  /** Instant 0ms local read if a remote file path was backed up from this phone. */
-  async readLocalIfBackedUp(remotePath, mime) {
+  /** Instant O(1) local read if a remote file path was backed up from this phone. */
+  async readLocalIfBackedUp(remotePath, mime, maxBytes = 25 * 1024 * 1024) {
     if (!isNativeMediaAvailable()) return null;
-    const match = Object.values(this.ledger).find((e) => e && e.path === remotePath && e.uri);
-    if (!match) return null;
+    const uri = this._pathToUri.get(remotePath);
+    if (!uri) return null;
     try {
-      const r = await MediaBackup.readUriBase64({ uri: match.uri, maxBytes: 25 * 1024 * 1024 });
+      const r = await MediaBackup.readUriBase64({ uri, maxBytes });
       if (!r?.data) return null;
       const bytes = base64ToBytes(r.data);
       return new Blob([bytes], { type: mime || 'application/octet-stream' });
@@ -257,6 +267,7 @@ export class MediaBackupManager {
             const existing = this.e.index.get(remotePath);
             if (existing && existing.type === 'file' && Number(existing.size) === Number(item.size)) {
               this.ledger[ledgerKey(item)] = { path: remotePath, uri: item.uri, at: Date.now() };
+              this._pathToUri.set(remotePath, item.uri);
               await this.e.storage.saveBackupLedger(this.ledger);
               this.progress.skipped++;
               continue;
@@ -287,6 +298,7 @@ export class MediaBackupManager {
           }
 
           this.ledger[ledgerKey(item)] = { path: remotePath, uri: item.uri, at: Date.now() };
+          this._pathToUri.set(remotePath, item.uri);
           await this.e.storage.saveBackupLedger(this.ledger);
           uploaded++;
           this.progress.uploaded = uploaded;

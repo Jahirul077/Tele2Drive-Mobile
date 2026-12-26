@@ -39,9 +39,13 @@ export class IndexStore {
     this.nodes = new Map();
     this.children = new Map();
     this.rev = 0;
+    this._statsCache = null;
+    this._statsRev = -1;
     this.meta = {};
     this.onChange = null;
     this._saveTimer = null;
+    this._statsCache = null;
+    this._statsRev = -1;
     this._reset();
   }
 
@@ -137,6 +141,11 @@ export class IndexStore {
     const set = this.children.get(keyOf(p));
     if (!set) return [];
     return [...set].map((k) => this.nodes.get(k)).filter(Boolean);
+  }
+
+  childCount(p) {
+    const set = this.children.get(keyOf(p));
+    return set ? set.size : 0;
   }
 
   search(query) {
@@ -286,6 +295,9 @@ export class IndexStore {
   }
 
   detailedStats() {
+    if (this._statsCache && this._statsRev === this.rev) {
+      return this._statsCache;
+    }
     const categories = {
       Photos: { count: 0, bytes: 0 },
       Videos: { count: 0, bytes: 0 },
@@ -312,6 +324,9 @@ export class IndexStore {
       categories[cat].count++;
       categories[cat].bytes += sz;
     }
-    return { files, dirs: Math.max(0, dirs - 1), bytes, categories };
+    const result = { files, dirs: Math.max(0, dirs - 1), bytes, categories };
+    this._statsCache = result;
+    this._statsRev = this.rev;
+    return result;
   }
 }

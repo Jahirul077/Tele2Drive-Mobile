@@ -972,26 +972,72 @@ export class MobileEngine {
     return k ? this.thumbUrls.get(k) || null : null;
   }
 
+  clearThumbQueue() {
+    this._thumbQueue.length = 0;
+  }
+
+  /**
+   * Downscales a large image Blob to a tiny ~220px JPEG thumbnail for instant list/grid rendering
+   * (original full-resolution file is never touched; lightbox always opens the lossless original).
+   */
+  async _makeThumbBlob(blob, maxSize = 220) {
+    if (typeof document === 'undefined' || !blob || blob.size <= 45 * 1024) return blob;
+    try {
+      let w = 0, h = 0, source = null;
+      if (typeof createImageBitmap === 'function') {
+        const bmp = await createImageBitmap(blob);
+        w = bmp.width;
+        h = bmp.height;
+        source = bmp;
+      } else {
+        return blob;
+      }
+      if (!w || !h) {
+        if (source.close) source.close();
+        return blob;
+      }
+      const scale = Math.min(1, maxSize / Math.max(w, h));
+      const tw = Math.max(1, Math.round(w * scale));
+      const th = Math.max(1, Math.round(h * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = tw;
+      canvas.height = th;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(source, 0, 0, tw, th);
+      if (source.close) source.close();
+      const out = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.72));
+      return out || blob;
+    } catch {
+      return blob;
+    }
+  }
+
   /**
    * Loads a small thumbnail preview URL for an image/video row or gallery grid tile.
-   * Priority: in-memory URL -> local phone URI -> persistent cache -> Telegram server thumb -> small image fallback.
+   * Priority: in-memory URL -> pre-saved tiny disk thumb -> Telegram server thumb ->
+   *           cached full image (downscaled once) -> local phone URI (downscaled once) -> small image fallback.
    */
-  loadThumbUrl(node) {
+  loadThumbUrl(node, isAlive) {
     const key = this._cacheKeyForParts(node?.parts);
     if (!key) return Promise.resolve(null);
     if (this.thumbUrls.has(key)) return Promise.resolve(this.thumbUrls.get(key));
 
     return new Promise((resolve) => {
-      this._thumbQueue.push({ node, key, resolve });
+      if (this._thumbQueue.length > 36) this._thumbQueue.shift().resolve(null);
+      this._thumbQueue.push({ node, key, resolve, isAlive });
       this._pumpThumbQueue();
     });
   }
 
   _pumpThumbQueue() {
-    while (this._thumbInFlight < 2 && this._thumbQueue.length) {
+    while (this._thumbInFlight < 4 && this._thumbQueue.length) {
       const task = this._thumbQueue.shift();
       if (this.thumbUrls.has(task.key)) {
         task.resolve(this.thumbUrls.get(task.key));
+        continue;
+      }
+      if (task.isAlive && !task.isAlive()) {
+        task.resolve(null);
         continue;
       }
       this._thumbInFlight++;
@@ -1005,61 +1051,62 @@ export class MobileEngine {
     }
   }
 
+  async _storeThumb(cacheKey, blob, saveToDisk = false) {
+    if (!blob) return null;
+    const tiny = saveToDisk ? await this._makeThumbBlob(blob, 220) : blob;
+    if (saveToDisk) {
+      this.mediaCache.put(`th_${cacheKey}`, tiny, 'image/jpeg').catch(() => {});
+    }
+    const url = URL.createObjectURL(tiny);
+    this.thumbUrls.set(cacheKey, url);
+    return url;
+  }
+
   async _resolveThumb(node, cacheKey) {
     const mime = guessMime(node.path);
     const isImg = mime.startsWith('image/');
     const isVid = mime.startsWith('video/');
     if (!isImg && !isVid) return null;
 
-    // 1) Instant local phone URI (for backed-up images)
-    if (isImg) {
-      const local = await this.mediaBackup.readLocalIfBackedUp(node.path, mime);
-      if (local) {
-        const url = URL.createObjectURL(local);
-        this.thumbUrls.set(cacheKey, url);
-        return url;
+    const thumbCacheKey = `th_${cacheKey}`;
+
+    // 1) Pre-saved tiny disk thumbnail (fastest, ~10-25 KB)
+    const savedThumb = await this.mediaCache.get(thumbCacheKey, 'image/jpeg');
+    if (savedThumb) {
+      return this._storeThumb(cacheKey, savedThumb, false);
+    }
+
+    // 2) Tiny Telegram server-side thumbnail (5-30 KB) when connected
+    const firstPart = node.parts?.[0];
+    if (this.tg && firstPart) {
+      const tgThumb = await this.tg.getThumbnailBlob(firstPart);
+      if (tgThumb) {
+        return this._storeThumb(cacheKey, tgThumb, true);
       }
     }
 
-    // 2) Persistent disk cache for full image or pre-saved thumb
-    const thumbCacheKey = `th_${cacheKey}`;
-    const savedThumb = await this.mediaCache.get(thumbCacheKey, 'image/jpeg');
-    if (savedThumb) {
-      const url = URL.createObjectURL(savedThumb);
-      this.thumbUrls.set(cacheKey, url);
-      return url;
-    }
+    // 3) Cached full image -> downscale once & persist tiny thumb
     if (isImg) {
       const fullCached = await this.mediaCache.get(cacheKey, mime);
       if (fullCached) {
-        const url = URL.createObjectURL(fullCached);
-        this.thumbUrls.set(cacheKey, url);
-        return url;
+        return this._storeThumb(cacheKey, fullCached, true);
       }
     }
 
-    if (!this.tg) return null;
-
-    // 3) Tiny Telegram server-side thumbnail (5-30 KB)
-    const firstPart = node.parts?.[0];
-    if (firstPart) {
-      const tgThumb = await this.tg.getThumbnailBlob(firstPart);
-      if (tgThumb) {
-        this.mediaCache.put(thumbCacheKey, tgThumb, 'image/jpeg').catch(() => {});
-        const url = URL.createObjectURL(tgThumb);
-        this.thumbUrls.set(cacheKey, url);
-        return url;
+    // 4) Local phone URI (<= 8 MB) -> downscale once & persist tiny thumb
+    if (isImg) {
+      const local = await this.mediaBackup.readLocalIfBackedUp(node.path, mime, 8 * 1024 * 1024);
+      if (local) {
+        return this._storeThumb(cacheKey, local, true);
       }
     }
 
-    // 4) Fallback for small unencrypted images (<= 4 MB): download once & cache permanently
-    if (isImg && firstPart && !firstPart.cx && (node.size || 0) > 0 && (node.size || 0) <= 4 * 1024 * 1024) {
+    // 5) Fallback for small unencrypted images (<= 4 MB): download once & cache tiny thumb
+    if (this.tg && isImg && firstPart && !firstPart.cx && (node.size || 0) > 0 && (node.size || 0) <= 4 * 1024 * 1024) {
       try {
         const res = await this.downloadFile(node, { skipTransferLog: true });
         if (res?.blob) {
-          const url = URL.createObjectURL(res.blob);
-          this.thumbUrls.set(cacheKey, url);
-          return url;
+          return this._storeThumb(cacheKey, res.blob, true);
         }
       } catch {}
     }
