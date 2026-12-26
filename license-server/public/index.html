@@ -62,19 +62,21 @@
 
         <div id="forgotWrap" class="stack hidden">
           <form id="reqResetForm" class="stack">
-            <p style="margin:0"><b>1. Request Reset Code</b> — Admin will verify you and send a one-time code.</p>
+            <p style="margin:0">Enter your phone number to request a one-time reset code from the admin.</p>
             <label class="field">Phone Number (11 digits) <input id="rstReqPhone" required placeholder="01XXXXXXXXX" inputmode="tel" /></label>
-            <label class="field">Last TrxID or Note (optional) <input id="rstReqNote" placeholder="Helps admin verify faster" /></label>
-            <button class="btn secondary full" type="submit">Request Password Reset</button>
+            <button class="btn primary full" type="submit">Send Reset Request</button>
+            <button class="btn secondary small" id="btnHaveResetCode" type="button" style="align-self:center">Already have a reset code?</button>
           </form>
-          <hr style="border:0;border-top:1px solid var(--border);margin:4px 0" />
-          <form id="doResetForm" class="stack">
-            <p style="margin:0"><b>2. Already have a Reset Code?</b></p>
+
+          <form id="doResetForm" class="stack hidden">
+            <p style="margin:0">Enter the one-time code from the admin and choose a new password.</p>
             <label class="field">Phone Number <input id="rstPhone" required placeholder="01XXXXXXXXX" inputmode="tel" /></label>
             <label class="field">One-Time Reset Code <input id="rstCode" required placeholder="RST-XXXXXX" class="mono" autocomplete="off" /></label>
             <label class="field">New Password (min 6 chars) <input id="rstNewPass" type="password" required minlength="6" placeholder="New password" /></label>
-            <button class="btn primary full" type="submit">Reset Password & Sign In</button>
+            <label class="field">Confirm Password <input id="rstConfirmPass" type="password" required minlength="6" placeholder="Re-enter new password" /></label>
+            <button class="btn primary full" type="submit">Reset Password</button>
           </form>
+
           <button class="btn secondary small" id="btnBackLogin" type="button" style="align-self:center">Back to Sign In</button>
         </div>
 
@@ -294,8 +296,16 @@
     document.getElementById('btnShowForgot').addEventListener('click', () => {
       document.getElementById('loginForm').classList.add('hidden');
       document.getElementById('forgotWrap').classList.remove('hidden');
+      document.getElementById('reqResetForm').classList.remove('hidden');
+      document.getElementById('doResetForm').classList.add('hidden');
       document.getElementById('rstReqPhone').value = document.getElementById('loginPhone').value.trim();
       document.getElementById('rstPhone').value = document.getElementById('loginPhone').value.trim();
+      document.getElementById('authMsg').innerHTML = '';
+    });
+    document.getElementById('btnHaveResetCode').addEventListener('click', () => {
+      document.getElementById('rstPhone').value = document.getElementById('rstReqPhone').value.trim();
+      document.getElementById('reqResetForm').classList.add('hidden');
+      document.getElementById('doResetForm').classList.remove('hidden');
       document.getElementById('authMsg').innerHTML = '';
     });
     document.getElementById('btnBackLogin').addEventListener('click', () => {
@@ -308,17 +318,17 @@
       const msg = document.getElementById('authMsg');
       msg.innerHTML = '';
       try {
+        const phone = document.getElementById('rstReqPhone').value.trim();
         const res = await fetch('/api/auth/request-reset', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            phone: document.getElementById('rstReqPhone').value.trim(),
-            note: document.getElementById('rstReqNote').value.trim(),
-          }),
+          body: JSON.stringify({ phone }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Request failed');
-        document.getElementById('rstPhone').value = document.getElementById('rstReqPhone').value.trim();
+        document.getElementById('rstPhone').value = phone;
+        document.getElementById('reqResetForm').classList.add('hidden');
+        document.getElementById('doResetForm').classList.remove('hidden');
         msg.innerHTML = `<div class="notice ok">${esc(data.message)}</div>`;
       } catch (err) {
         msg.innerHTML = `<div class="notice err">${esc(err.message)}</div>`;
@@ -328,6 +338,12 @@
       e.preventDefault();
       const msg = document.getElementById('authMsg');
       msg.innerHTML = '';
+      const newPassword = document.getElementById('rstNewPass').value;
+      const confirmPassword = document.getElementById('rstConfirmPass').value;
+      if (newPassword !== confirmPassword) {
+        msg.innerHTML = `<div class="notice err">New password and Confirm password do not match.</div>`;
+        return;
+      }
       try {
         const res = await fetch('/api/auth/reset-password', {
           method: 'POST',
@@ -335,7 +351,7 @@
           body: JSON.stringify({
             phone: document.getElementById('rstPhone').value.trim(),
             resetCode: document.getElementById('rstCode').value.trim(),
-            newPassword: document.getElementById('rstNewPass').value,
+            newPassword,
           }),
         });
         const data = await res.json();
