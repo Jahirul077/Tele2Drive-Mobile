@@ -1183,17 +1183,16 @@ button, .file-item, .grid-tile, .crumb, .nav-btn, .sheet-action {
   text-overflow: ellipsis;
 }
 
-/* Subscription Paywall / Gate */
+/* Subscription / Activation Gate — top-anchored so Android soft keyboard never bounces the layout */
 .sub-screen {
   position: fixed;
   inset: 0;
   z-index: 160;
   background: var(--bg);
   overflow-y: auto;
-  padding: calc(20px + var(--safe-top)) 16px calc(28px + var(--safe-bottom));
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: calc(28px + var(--safe-top)) 16px calc(36px + var(--safe-bottom));
 }
 .sub-wrap {
   width: 100%;
@@ -1201,7 +1200,7 @@ button, .file-item, .grid-tile, .crumb, .nav-btn, .sheet-action {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  margin: auto 0;
+  margin: 0 auto;
 }
 .sub-hero {
   text-align: center;

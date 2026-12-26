@@ -207,7 +207,9 @@ export class MobileEngine {
     // Detect app updates & verify single-device license IMMEDIATELY (before Telegram login!)
     this.license.syncDeviceIdFromConfig();
     this.updater.init().then(() => {
-      setTimeout(() => { this.updater.check({ force: false }).catch(() => {}); }, 2500);
+      if (this.license.info().active) {
+        setTimeout(() => { this.updater.check({ force: false }).catch(() => {}); }, 2500);
+      }
     }).catch(() => {});
     this.license.verify({ force: false }).catch(() => {});
     this.license.startStream();
@@ -225,6 +227,15 @@ export class MobileEngine {
       return;
     }
 
+    // Do NOT run background Telegram connect/retry loops until the Activation Code is valid
+    // (avoids wasting battery/data and prevents unnecessary re-renders on the Activation screen).
+    if (!this.license.info().active) {
+      this.status = 'connected';
+      this.connecting = false;
+      this._emitNow();
+      return;
+    }
+
     // Ensure we stay on Files while connecting in background (no login/loading flash!)
     this.status = 'connected';
     this.connecting = true;
@@ -234,6 +245,25 @@ export class MobileEngine {
     // Initialize backup ledger in background without delaying Files UI
     this.mediaBackup.init().then(() => this._emit()).catch(() => {});
 
+    await this.resume();
+  }
+
+  async afterLicenseActivated() {
+    this.updater.check({ force: false }).catch(() => {});
+    if (!this._api()) {
+      this.status = 'no-key';
+      this.connecting = false;
+      this._emitNow();
+      return;
+    }
+    if (!this.config.session) {
+      this.status = 'disconnected';
+      this.connecting = false;
+      this._emitNow();
+      return;
+    }
+    await this.index.load().catch(() => {});
+    this.mediaBackup.init().catch(() => {});
     await this.resume();
   }
 

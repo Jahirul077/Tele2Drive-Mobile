@@ -163,7 +163,10 @@ function renderActivationGate() {
           <h2>Enter Activation Code</h2>
           <label class="field">
             Activation Code
-            <input id="inpLicCode" type="text" autocomplete="off" autocapitalize="characters" placeholder="MS-XXXX-XXXX-XXXX" value="${esc(licenseCodeInput || lic.code || '')}" style="text-align:center;font-family:ui-monospace,Consolas,monospace;font-size:16px;letter-spacing:1px" />
+            <div class="row" style="gap:7px">
+              <input id="inpLicCode" class="grow" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="MS-XXXX-XXXX-XXXX" value="${esc(licenseCodeInput || lic.code || '')}" style="text-align:center;font-family:ui-monospace,Consolas,monospace;font-size:15.5px;letter-spacing:0.8px" />
+              <button class="btn secondary small" id="btnPasteLicCode" type="button" style="flex:none;height:44px;padding:0 12px">Paste</button>
+            </div>
           </label>
           ${
             showServerBox || !lic.serverUrl
@@ -871,7 +874,7 @@ function renderSettingsTab() {
           ? `<div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.7.0')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.7.1')}</small>
       </div>
       <p>
         ${
@@ -1031,7 +1034,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>About MeghSilo</h2>
-      <p>Version 0.7.0${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
+      <p>Version 0.7.1${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }
@@ -1496,6 +1499,16 @@ function computeContentSig() {
 }
 
 function computeRenderSig() {
+  const s = state;
+  // Isolate Activation Gate & Login screens from ALL unrelated background events
+  // so Android/iOS soft keyboards NEVER bounce, close, or cancel paste!
+  if (!s.license?.active) {
+    return `lic|${s.license?.reason || ''}|${s.license?.checking}|${s.license?.error || ''}|${s.license?.serverUrl || ''}|${s.license?.deviceId || ''}|${showServerBox}`;
+  }
+  if (s.status === 'booting') return 'booting';
+  if (s.status !== 'connected' || modal?.kind === 'apikey') {
+    return `auth|${s.status}|${s.offline}|${busyFlag}|${loginMode}|${!!s.qr?.dataUrl}|${s.apiSource}|${modal?.kind || ''}`;
+  }
   return `${computeContentSig()}|${!!modal}|${modal?.kind || ''}`;
 }
 
@@ -2095,12 +2108,32 @@ function bindEvents({ contentOnly = false, modalOnly = false } = {}) {
   const licCodeEl = document.getElementById('inpLicCode');
   if (licCodeEl) {
     licCodeEl.addEventListener('input', () => {
-      licenseCodeInput = licCodeEl.value.toUpperCase();
+      // Do NOT rewrite licCodeEl.value during typing/pasting — breaks Android IME & paste!
+      licenseCodeInput = licCodeEl.value;
     });
     licCodeEl.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); document.getElementById('btnActivateLic')?.click(); }
     });
   }
+  on('btnPasteLicCode', 'click', async () => {
+    const inp = document.getElementById('inpLicCode');
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+        const txt = String(await navigator.clipboard.readText() || '').trim().toUpperCase();
+        if (txt) {
+          licenseCodeInput = txt;
+          if (inp) inp.value = txt;
+          toast('Code pasted! Tap Activate App.');
+          return;
+        }
+      }
+    } catch {}
+    if (inp) {
+      inp.focus();
+      try { inp.select(); } catch {}
+    }
+    toast('Tap and hold the box to paste your code.');
+  });
   const licSrvEl = document.getElementById('inpLicServer');
   if (licSrvEl) {
     licSrvEl.addEventListener('input', () => {

@@ -292,6 +292,9 @@ export class LicenseManager {
       this.error = '';
       this.e.log(`License activated: ${maskCode(data.code)} (valid until ${data.expiresAt || 'N/A'})`);
       this.startStream();
+      if (typeof this.e.afterLicenseActivated === 'function') {
+        this.e.afterLicenseActivated().catch(() => {});
+      }
       return { ok: true, license: this.e.config.license };
     } catch (err) {
       this.error = `Could not reach license server: ${err.message || 'Check internet'}`;
