@@ -19,7 +19,7 @@
       </div>
     </nav>
 
-    <section class="hero">
+    <section class="hero" id="heroSection">
       <span class="price-pill" id="heroPrice">৳500 / year</span>
       <h1>Unlimited Cloud Drive &<br/>Private Group Memories</h1>
       <p>Back up photos & videos in 100% original quality, lock private folders, and share trip albums with friends. Create your account to purchase a 1-year single-device Activation Code.</p>
@@ -27,7 +27,7 @@
 
     <div class="grid" id="account">
       <!-- Features Card -->
-      <div class="card">
+      <div class="card" id="featuresCard">
         <h3>What You Get</h3>
         <ul class="features">
           <li>1-Year License (locked to 1 device, anti-share)</li>
@@ -111,8 +111,15 @@
     <!-- Logged-in Customer's Orders & Activation Code -->
     <div class="card hidden" id="myOrdersCard" style="margin-top:16px">
       <div class="row" style="justify-content:space-between;margin-bottom:10px">
-        <h2 style="margin:0">My Orders & Activation Code</h2>
-        <button class="btn secondary small" id="btnRefreshAcct">Refresh</button>
+        <div>
+          <h2 style="margin:0" id="ordersTitle">My Orders & Activation Code</h2>
+          <small class="muted hidden" id="activeAcctSub"></small>
+        </div>
+        <div class="row" style="gap:6px">
+          <span class="badge active hidden" id="activeLiveBadge">● LIVE</span>
+          <button class="btn secondary small hidden" id="btnToggleBuyMore" type="button">Buy Another</button>
+          <button class="btn secondary small" id="btnRefreshAcct">Refresh</button>
+        </div>
       </div>
       <div id="myOrdersList" class="stack"></div>
     </div>
@@ -125,6 +132,8 @@
     let userToken = localStorage.getItem('meghsilo_user_token') || '';
     let userStream = null;
     let currentPrice = 500;
+    let showBuyWhenActive = false;
+    let lastApprovedState = false;
 
     async function loadConfig() {
       const res = await fetch('/api/config');
@@ -143,17 +152,27 @@
       ].join('');
     }
 
-    function setLoggedInUi(on) {
+    function setLoggedInUi(on, isApproved = false) {
+      const hidePromo = on && isApproved && !showBuyWhenActive;
+      document.getElementById('heroSection').classList.toggle('hidden', hidePromo);
+      document.getElementById('featuresCard').classList.toggle('hidden', hidePromo);
       document.getElementById('authCard').classList.toggle('hidden', on);
-      document.getElementById('buyCard').classList.toggle('hidden', !on);
+      document.getElementById('buyCard').classList.toggle('hidden', !on || hidePromo);
       document.getElementById('myOrdersCard').classList.toggle('hidden', !on);
       document.getElementById('navLogout').classList.toggle('hidden', !on);
+      document.getElementById('btnToggleBuyMore').classList.toggle('hidden', !(on && isApproved));
+      document.getElementById('btnToggleBuyMore').textContent = showBuyWhenActive ? 'Hide Payment Form' : 'Buy Another';
+      document.getElementById('activeAcctSub').classList.toggle('hidden', !hidePromo);
+      document.getElementById('activeLiveBadge').classList.toggle('hidden', !hidePromo);
+      document.getElementById('ordersTitle').textContent = hidePromo ? 'My Active License' : 'My Orders & Activation Code';
+      document.getElementById('myOrdersCard').style.marginTop = hidePromo ? '0' : '16px';
       document.getElementById('navAccountBtn').textContent = on ? 'My Account' : 'Sign In / Buy';
     }
 
     function stopStream() {
       if (userStream) { try { userStream.close(); } catch {} userStream = null; }
       document.getElementById('acctLive').classList.add('hidden');
+      document.getElementById('activeLiveBadge').classList.add('hidden');
     }
 
     function startStream() {
@@ -161,8 +180,16 @@
       if (!userToken || typeof EventSource === 'undefined') return;
       try {
         userStream = new EventSource('/api/me/stream?token=' + encodeURIComponent(userToken));
-        userStream.addEventListener('open', () => document.getElementById('acctLive').classList.remove('hidden'));
-        userStream.addEventListener('error', () => document.getElementById('acctLive').classList.add('hidden'));
+        userStream.addEventListener('open', () => {
+          document.getElementById('acctLive').classList.remove('hidden');
+          if (lastApprovedState && !showBuyWhenActive) {
+            document.getElementById('activeLiveBadge').classList.remove('hidden');
+          }
+        });
+        userStream.addEventListener('error', () => {
+          document.getElementById('acctLive').classList.add('hidden');
+          document.getElementById('activeLiveBadge').classList.add('hidden');
+        });
         userStream.addEventListener('account', () => { loadAccount().catch(() => {}); });
       } catch {}
     }
@@ -170,13 +197,17 @@
     function logout() {
       stopStream();
       userToken = '';
+      showBuyWhenActive = false;
+      lastApprovedState = false;
       localStorage.removeItem('meghsilo_user_token');
-      setLoggedInUi(false);
+      setLoggedInUi(false, false);
     }
 
     function renderAccount(data) {
-      setLoggedInUi(true);
+      lastApprovedState = !!data.hasApproved;
+      setLoggedInUi(true, lastApprovedState);
       document.getElementById('acctSub').textContent = `${data.user.name} · ${data.user.phone}`;
+      document.getElementById('activeAcctSub').textContent = `${data.user.name} · ${data.user.phone}`;
       if (!document.getElementById('ordSender').value) {
         document.getElementById('ordSender').value = data.user.phone;
       }
@@ -323,6 +354,10 @@
 
     document.getElementById('navLogout').addEventListener('click', logout);
     document.getElementById('btnRefreshAcct').addEventListener('click', () => loadAccount().catch(() => {}));
+    document.getElementById('btnToggleBuyMore').addEventListener('click', () => {
+      showBuyWhenActive = !showBuyWhenActive;
+      setLoggedInUi(true, lastApprovedState);
+    });
 
     loadConfig().catch(() => {});
     if (userToken) loadAccount().then(startStream).catch(() => {});
