@@ -6,8 +6,8 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 const AppUpdater = registerPlugin('AppUpdater');
 
 export const REPO = 'Jahirul077/MeghSilo';
-export const FALLBACK_VERSION = '0.8.1';
-const CHECK_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
+export const FALLBACK_VERSION = '0.8.2';
+const CHECK_INTERVAL_MS = 2 * 60 * 1000; // 2 min (latest.json has zero API rate limit!)
 const LATEST_JSON_URL = `https://github.com/${REPO}/releases/latest/download/latest.json`;
 const DIRECT_APK_URL = `https://github.com/${REPO}/releases/latest/download/MeghSilo.apk`;
 const RAW_PKG_URL = `https://raw.githubusercontent.com/${REPO}/main/package.json`;
@@ -150,6 +150,8 @@ export class UpdaterManager {
         this.e.config.updateNoticeVersion = upd.lastSeenVersion;
         this.e.config.updateNoticePreviousVersion = upd.previousVersion;
         this.e.config.updateNoticeDismissedVersion = null;
+        this.e.config.updateAvailable = null;
+        this.available = null;
         this.justUpdatedVersion = upd.lastSeenVersion;
         this.previousVersion = upd.previousVersion;
         this.updatedNoticeDismissedVersion = null;
@@ -165,6 +167,17 @@ export class UpdaterManager {
         this.previousVersion = null;
       }
       await this.e._saveConfig();
+    }
+    // Restore cached available update immediately so users see the banner before network check finishes
+    const savedAvail = this.e.config.updateAvailable;
+    if (savedAvail?.version && savedAvail?.url) {
+      if (isNewerVersion(savedAvail.version, this.currentVersion)) {
+        this.available = savedAvail;
+      } else {
+        this.available = null;
+        this.e.config.updateAvailable = null;
+        await this.e._saveConfig();
+      }
     }
     this.e._emitNow();
   }
@@ -250,22 +263,25 @@ export class UpdaterManager {
       const latest = await this._fetchLatestReleaseInfo();
       this.lastCheck = Date.now();
       this.e.config.updateLastCheck = this.lastCheck;
-      await this.e._saveConfig();
       if (latest && isNewerVersion(latest.version, this.currentVersion)) {
         this.available = latest;
+        this.e.config.updateAvailable = latest;
         if (this.dismissedTag && this.dismissedTag !== latest.tag) {
           this.dismissedTag = null;
+          this.e.config.updateDismissedTag = null;
         }
       } else {
         this.available = null;
+        this.e.config.updateAvailable = null;
       }
+      await this.e._saveConfig();
       return this.available;
     } catch (err) {
       this.lastError = err.message || 'Update check failed';
       return null;
     } finally {
       this.checking = false;
-      this.e._emit();
+      this.e._emitNow();
     }
   }
 

@@ -46,9 +46,12 @@ public class AppUpdaterPlugin extends Plugin {
             if (!"https".equalsIgnoreCase(u.getProtocol())) return false;
             String host = u.getHost().toLowerCase();
             if (ALLOWED_HOST_1.equals(host)) {
-                return u.getPath().startsWith("/Jahirul077/MeghSilo/releases/");
+                String p = u.getPath();
+                return p.startsWith("/Jahirul077/") && p.contains("/releases/");
             }
-            return ALLOWED_HOST_2.equals(host) || ALLOWED_HOST_3.equals(host);
+            return ALLOWED_HOST_2.equals(host)
+                || ALLOWED_HOST_3.equals(host)
+                || host.endsWith(".githubusercontent.com");
         } catch (Exception e) {
             return false;
         }
@@ -163,10 +166,14 @@ public class AppUpdaterPlugin extends Plugin {
                         if (++redirects > 6) throw new Exception("Too many redirects.");
                         String loc = conn.getHeaderField("Location");
                         conn.disconnect();
-                        if (loc == null || !isAllowedUrl(loc)) {
+                        if (loc == null || loc.isEmpty()) {
+                            throw new Exception("Redirect target missing.");
+                        }
+                        String nextUrl = new URL(u, loc).toString();
+                        if (!isAllowedUrl(nextUrl)) {
                             throw new Exception("Redirect target not allowed.");
                         }
-                        currentUrl = loc;
+                        currentUrl = nextUrl;
                         continue;
                     }
                     if (code < 200 || code >= 300) {

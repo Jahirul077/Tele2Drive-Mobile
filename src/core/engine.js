@@ -208,7 +208,7 @@ export class MobileEngine {
     this.license.syncDeviceIdFromConfig();
     this.updater.init().then(() => {
       if (this.license.info().active) {
-        setTimeout(() => { this.updater.check({ force: false }).catch(() => {}); }, 2500);
+        setTimeout(() => { this.updater.check({ force: false }).catch(() => {}); }, 1200);
       }
     }).catch(() => {});
     this.license.verify({ force: false }).catch(() => {});

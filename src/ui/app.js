@@ -39,6 +39,7 @@ let lastRenderedPath = '/';
 let lastRenderedTab = 'files';
 let searchDebounce = null;
 let shownUpdateToastVer = null;
+let shownAvailToastTag = null;
 let licenseCodeInput = '';
 let licenseServerInput = '';
 let showServerBox = false;
@@ -861,7 +862,7 @@ function renderSettingsTab() {
           ? `<div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.8.1')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.8.2')}</small>
       </div>
       <p>
         ${
@@ -1048,7 +1049,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>About MeghSilo</h2>
-      <p>Version 0.8.1${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
+      <p>Version 0.8.2${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }
@@ -1398,7 +1399,7 @@ function ensureMainShell() {
         <button class="nav-btn" data-tab="memories">${icons.users}<span>Memories</span></button>
         <button class="nav-btn" data-tab="transfers">${icons.transfer}<span>Transfers</span></button>
         <button class="nav-btn" data-tab="sync">${icons.sync}<span>Sync</span></button>
-        <button class="nav-btn" data-tab="settings">${icons.settings}<span>Settings</span></button>
+        <button class="nav-btn" data-tab="settings" style="position:relative">${icons.settings}<span id="settingsUpdateDot" class="hidden" style="position:absolute;top:6px;right:calc(50% - 14px);width:8px;height:8px;border-radius:50%;background:#ef4444;box-shadow:0 0 0 2px var(--panel)"></span><span>Settings</span></button>
       </nav>
     </div>
     <input type="file" id="hiddenFileInput" class="hidden" multiple />
@@ -1581,12 +1582,14 @@ function updateShellChrome() {
   document.querySelectorAll('#bottomNav [data-tab]').forEach((b) => {
     b.classList.toggle('active', b.dataset.tab === activeTab);
   });
+  const updDot = document.getElementById('settingsUpdateDot');
+  if (updDot) updDot.classList.toggle('hidden', !state.updater?.available);
   updateLiveIndicators();
 }
 
 function computeContentSig() {
   const s = state;
-  const base = `${s.status}|${s.connecting}|${s.offline}|${activeTab}|${busyFlag}|${s.license?.active}|${s.license?.reason}|${s.license?.checking}|${s.license?.expiresAt || ''}|${s.license?.error || ''}|${showServerBox}|${s.updater?.showBanner}|${s.updater?.showUpdatedNotice}|${s.updater?.justUpdatedVersion || ''}|${s.updater?.lastUpdatedAt || 0}|${s.updater?.downloading}|${s.updater?.progress?.pct || 0}|${s.updater?.needPermission}|${s.updater?.lastError || ''}`;
+  const base = `${s.status}|${s.connecting}|${s.offline}|${activeTab}|${busyFlag}|${s.license?.active}|${s.license?.reason}|${s.license?.checking}|${s.license?.expiresAt || ''}|${s.license?.error || ''}|${showServerBox}|${s.updater?.available?.tag || ''}|${s.updater?.showBanner}|${s.updater?.showUpdatedNotice}|${s.updater?.justUpdatedVersion || ''}|${s.updater?.lastUpdatedAt || 0}|${s.updater?.downloading}|${s.updater?.progress?.pct || 0}|${s.updater?.needPermission}|${s.updater?.lastError || ''}`;
   if (s.status !== 'connected') return base + `|${loginMode}|${!!s.qr?.dataUrl}|${s.apiSource}`;
   if (activeTab === 'files') {
     return `${base}|${currentPath}|${searchQuery}|${viewMode}|${sortMode}|${themeMode}|${s.security?.hiddenUnlocked}|${(s.security?.hiddenFolders || []).join(',')}|${s.stats?.files || 0}|${s.stats?.dirs || 0}|${s.stats?.bytes || 0}|${s.crypto?.needsPassword}|${s.user?.name || ''}|${s.channel?.title || ''}`;
@@ -1733,6 +1736,12 @@ function render(force = false) {
     lastModalKind = nextKind;
     modalHost.innerHTML = renderModal();
     if (modal) bindEvents({ modalOnly: true });
+  }
+
+  // Unmistakable toast notification when a NEW update is available (no need to visit Settings!)
+  if (state.updater?.available?.tag && shownAvailToastTag !== state.updater.available.tag) {
+    shownAvailToastTag = state.updater.available.tag;
+    toast(`New update ${state.updater.available.tag} available! Tap Update banner to install.`);
   }
 
   // Unmistakable toast notification once right after upgrading to a new version
@@ -2782,6 +2791,13 @@ function bindEvents({ contentOnly = false, modalOnly = false } = {}) {
 
 export async function startApp() {
   applyTheme(themeMode);
+  // Auto-check for new app updates every 5 min while app stays open
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && engine.license.info().active) {
+      engine.updater.check({ force: false }).catch(() => {});
+    }
+  }, 5 * 60 * 1000);
+
   await initNativeUI(
     handleHardwareBack,
     () => {

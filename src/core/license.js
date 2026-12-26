@@ -272,7 +272,7 @@ export class LicenseManager {
           deviceId: this.deviceId,
           deviceName: this.deviceName,
           platform: this.platform,
-          appVersion: this.e.updater?.currentVersion || '0.8.1',
+          appVersion: this.e.updater?.currentVersion || '0.8.2',
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -331,7 +331,7 @@ export class LicenseManager {
           deviceId: this.deviceId,
           deviceName: this.deviceName,
           platform: this.platform,
-          appVersion: this.e.updater?.currentVersion || '0.8.1',
+          appVersion: this.e.updater?.currentVersion || '0.8.2',
         }),
       });
       const data = await res.json().catch(() => ({}));
