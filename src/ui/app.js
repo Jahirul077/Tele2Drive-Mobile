@@ -727,16 +727,23 @@ function renderPhotosBackupCard() {
               : `<p class="muted" style="font-size:12.5px">Tap <b>Refresh Albums</b> to load your phone folders.</p>`
         }
 
+        <div class="row" style="margin-top:8px">
+          <button class="btn small ${mb.running ? 'danger' : 'secondary'} grow" id="btnBackupPause" ${mb.paused && !mb.running ? 'disabled' : ''}>${icons.pause} Pause</button>
+          <button class="btn small ${!mb.running && !mb.paused ? 'primary' : 'secondary'} grow" id="btnBackupSync" ${mb.running ? 'disabled' : ''}>${icons.sync} Sync</button>
+          <button class="btn small ${mb.paused && !mb.running ? 'primary' : 'secondary'} grow" id="btnBackupResume" ${mb.running ? 'disabled' : ''}>${icons.play} Resume</button>
+        </div>
+
         ${
           mb.running && prog
             ? `<div class="notice info">
                  <div style="margin-bottom:5px"><b>Syncing ${prog.done}/${prog.total || '?'}</b> · ${esc(prog.currentName || 'Scanning...')}</div>
                  <div class="bar"><i style="width:${pct}%"></i></div>
-               </div>
-               <button class="btn danger full" id="btnBackupStop">${icons.x} Stop Sync</button>`
-            : mb.lastStatus
-              ? `<p class="muted" style="font-size:12px">${esc(mb.lastStatus)}</p>`
-              : `<p class="muted" style="font-size:12px">Last sync: <b>${fmtTime(mb.lastRun)}</b></p>`
+               </div>`
+            : mb.paused
+              ? `<p class="amber" style="font-size:12px;margin:2px 0 0"><b>Paused</b> — ${esc(mb.lastStatus || 'Tap Resume to check & upload new files.')}</p>`
+              : mb.lastStatus
+                ? `<p class="muted" style="font-size:12px">${esc(mb.lastStatus)}</p>`
+                : `<p class="muted" style="font-size:12px">Last sync: <b>${fmtTime(mb.lastRun)}</b></p>`
         }
       `
       }
@@ -1563,7 +1570,7 @@ function computeContentSig() {
   }
   if (activeTab === 'sync') {
     const mb = s.mediaBackup || {};
-    return `${base}|${s.sync?.running}|${s.sync?.lastSync}|${s.sync?.lastCheck}|${s.sync?.progress?.added || 0}|${s.sync?.selectedChats}|${(s.sync?.folders || []).length}|${isEditingAlbums}|${[...draftAlbumIds].join(',')}|${mb.running}|${mb.enabled}|${mb.backgroundSync}|${mb.wifiOnly}|${mb.includeVideos}|${mb.backedUpCount}|${(mb.albumIds || []).join(',')}|${(mb.albums || []).length}|${mb.progress?.done || 0}|${mb.progress?.total || 0}|${mb.progress?.currentName || ''}|${mb.lastStatus || ''}|${cachedChats ? cachedChats.length : -1}`;
+    return `${base}|${s.sync?.running}|${s.sync?.lastSync}|${s.sync?.lastCheck}|${s.sync?.progress?.added || 0}|${s.sync?.selectedChats}|${(s.sync?.folders || []).length}|${isEditingAlbums}|${[...draftAlbumIds].join(',')}|${mb.running}|${mb.enabled}|${mb.paused}|${mb.backgroundSync}|${mb.wifiOnly}|${mb.includeVideos}|${mb.backedUpCount}|${(mb.albumIds || []).join(',')}|${(mb.albums || []).length}|${mb.progress?.done || 0}|${mb.progress?.total || 0}|${mb.progress?.currentName || ''}|${mb.lastStatus || ''}|${cachedChats ? cachedChats.length : -1}`;
   }
   // settings
   return `${base}|${themeMode}|${s.mediaBackup?.backgroundSync}|${s.security?.appLockEnabled}|${s.security?.hiddenUnlocked}|${(s.security?.hiddenFolders || []).length}|${s.user?.name || ''}|${s.channel?.title || ''}|${s.stats?.bytes || 0}|${s.cache?.bytes || 0}|${s.cache?.count || 0}|${s.crypto?.enabled}|${s.crypto?.unlocked}|${s.crypto?.exists}|${s.updater?.checking}|${s.updater?.lastCheck}|${s.updater?.available?.tag || ''}|${(s.log || []).length}`;
@@ -2128,18 +2135,23 @@ function bindEvents({ contentOnly = false, modalOnly = false } = {}) {
       }
       return;
     }
-    // User tapped OK -> save ONLY checked folders & auto-sync them immediately!
+    // User tapped OK -> save ONLY checked folders.
+    // If paused, keep paused so tapping Resume scans & uploads newly added files.
     const ids = [...draftAlbumIds];
     const names = { ...(engine.mediaBackup.settings.albumNames || {}) };
     for (const a of engine.mediaBackup.albums || []) names[a.id] = a.name;
     isEditingAlbums = false;
     await engine.mediaBackup.updateSettings({ albumIds: ids, albumNames: names });
     render(true);
-    if (ids.length) {
-      toast(`Syncing ${ids.length} selected folder(s)...`);
-      engine.mediaBackup.runBackup({ manual: true }).catch((err) => toast(err.message, true));
-    } else {
+    if (!ids.length) {
       toast('No folders selected — sync stopped.');
+    } else if (engine.mediaBackup.settings.paused) {
+      engine.mediaBackup.lastStatus = `${ids.length} folder(s) saved. Tap Resume to scan & upload new files.`;
+      engine.mediaBackup.e._emit();
+      toast('Folders saved. Tap Resume to sync new files.');
+    } else {
+      toast(`Syncing ${ids.length} selected folder(s)...`);
+      engine.mediaBackup.syncNow().catch((err) => toast(err.message, true));
     }
   });
   document.querySelectorAll('[data-inline-album]').forEach((cb) =>
@@ -2151,7 +2163,18 @@ function bindEvents({ contentOnly = false, modalOnly = false } = {}) {
       if (header) header.textContent = `Phone Folders (${draftAlbumIds.size} selected)`;
     })
   );
-  on('btnBackupStop', 'click', () => engine.mediaBackup.cancel());
+  on('btnBackupPause', 'click', async () => {
+    await engine.mediaBackup.pause();
+    toast('Sync paused. Tap Resume to check & upload new files.');
+  });
+  on('btnBackupSync', 'click', () => {
+    toast('Checking folders for new files...');
+    engine.mediaBackup.syncNow().catch((err) => toast(err.message, true));
+  });
+  on('btnBackupResume', 'click', () => {
+    toast('Resuming — scanning for new files...');
+    engine.mediaBackup.resume().catch((err) => toast(err.message, true));
+  });
   on('btnClearCache', 'click', async () => {
     await engine.clearCache();
     toast('Preview cache cleared.');

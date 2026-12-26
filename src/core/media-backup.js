@@ -10,6 +10,7 @@ const MediaBackup = registerPlugin('MediaBackup');
 
 const DEFAULT_SETTINGS = {
   enabled: false,
+  paused: false,
   backgroundSync: false,
   wifiOnly: true,
   includeVideos: false,
@@ -48,6 +49,7 @@ export class MediaBackupManager {
     this.partialOnly = false;
     this.lastStatus = '';
     this._bgActive = false;
+    this._runPromise = null;
   }
 
   get settings() {
@@ -62,6 +64,7 @@ export class MediaBackupManager {
     return {
       available: isNativeMediaAvailable(),
       enabled: !!s.enabled,
+      paused: !!s.paused,
       backgroundSync: !!s.backgroundSync,
       wifiOnly: s.wifiOnly !== false,
       includeVideos: !!s.includeVideos,
@@ -187,6 +190,40 @@ export class MediaBackupManager {
     }
   }
 
+  async pause() {
+    clearTimeout(this._autoTimer);
+    if (this.running) {
+      this.cancelled = true;
+      this.lastStatus = 'Pausing backup...';
+    } else {
+      this.lastStatus = 'Sync paused. Tap Resume to scan & upload new files.';
+    }
+    await this.updateSettings({ paused: true });
+    this.e._emit();
+  }
+
+  async resume() {
+    if (this.settings.paused) {
+      await this.updateSettings({ paused: false });
+    }
+    if (this.running && this.cancelled && this._runPromise) {
+      await this._runPromise.catch(() => {});
+    }
+    this.lastStatus = 'Resuming — checking for new files...';
+    this.e._emit();
+    return this.runBackup({ manual: true });
+  }
+
+  async syncNow() {
+    if (this.settings.paused) {
+      await this.updateSettings({ paused: false });
+    }
+    if (this.running && this.cancelled && this._runPromise) {
+      await this._runPromise.catch(() => {});
+    }
+    return this.runBackup({ manual: true });
+  }
+
   async resetLedger() {
     this.ledger = {};
     this._pathToUri.clear();
@@ -214,9 +251,9 @@ export class MediaBackupManager {
 
   scheduleAutoRun(delayMs = 1500) {
     clearTimeout(this._autoTimer);
-    if (!this.settings.enabled || !this.settings.albumIds.length) return;
+    if (!this.settings.enabled || this.settings.paused || !this.settings.albumIds.length) return;
     this._autoTimer = setTimeout(() => {
-      if (!this.running && this.e.tg && this.e.tg.peer) {
+      if (!this.running && !this.settings.paused && this.e.tg && this.e.tg.peer) {
         this.runBackup({ manual: false }).catch(() => {});
       }
     }, delayMs);
@@ -225,7 +262,7 @@ export class MediaBackupManager {
   async runBackup({ manual = false } = {}) {
     if (!isNativeMediaAvailable() || this.running || !this.e.tg || !this.e.tg.peer) return 0;
     const s = this.settings;
-    if (!manual && !s.enabled) return 0;
+    if (!manual && (!s.enabled || s.paused)) return 0;
     if (!s.albumIds.length) {
       if (manual) this.lastStatus = 'Select at least one album first.';
       this.e._emit();
@@ -264,6 +301,13 @@ export class MediaBackupManager {
     this.progress = { done: 0, total: 0, currentName: 'Scanning gallery...', uploaded: 0, failed: 0, skipped: 0 };
     this.lastStatus = `Scanning ${s.albumIds.length} album(s)...`;
     this.e._emit();
+
+    const task = this._executeBackup(s);
+    this._runPromise = task;
+    return task;
+  }
+
+  async _executeBackup(s) {
 
     let uploaded = 0;
     let failed = 0;
@@ -389,7 +433,9 @@ export class MediaBackupManager {
 
       this.progress.done = queue.length;
       if (this.cancelled) {
-        this.lastStatus = `Backup stopped (${uploaded} uploaded).`;
+        this.lastStatus = this.settings.paused
+          ? `Sync paused (${uploaded} uploaded). Tap Resume to continue.`
+          : `Backup stopped (${uploaded} uploaded).`;
       } else if (failed) {
         this.lastStatus = `Done: ${uploaded} uploaded, ${failed} failed.`;
       } else {
@@ -407,6 +453,7 @@ export class MediaBackupManager {
       this.cancelled = false;
       this.forceReupload = false;
       this.progress = null;
+      this._runPromise = null;
       this.e._emit();
     }
   }
