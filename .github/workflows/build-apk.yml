@@ -75,6 +75,7 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
+          cache: 'gradle'
 
       # Use a single explicit keystore path (.signing/skygram.keystore) wired directly
       # into android/app/build.gradle signingConfigs.skygram so EVERY release shares the
