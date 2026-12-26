@@ -18,8 +18,73 @@ const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, 'db.json');
 const PORT = Number(process.env.PORT) || 8787;
 const ADMIN_USER = process.env.ADMIN_USER || 'admin';
 const ADMIN_PASS = process.env.ADMIN_PASS || 'admin.password';
+const ADMIN_TG_BOT_TOKEN = process.env.ADMIN_TG_BOT_TOKEN || '';
+const ADMIN_TG_CHAT_ID = process.env.ADMIN_TG_CHAT_ID || '';
 const TOKEN_SECRET = process.env.TOKEN_SECRET || crypto.randomBytes(32).toString('hex');
 const ADMIN_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+const USER_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+function normalizePhone(raw) {
+  let digits = String(raw || '').replace(/[^\d]/g, '');
+  if (digits.startsWith('8801') && digits.length === 13) digits = digits.slice(2);
+  return digits;
+}
+
+function isValidBdPhone(phone) {
+  return /^01[3-9]\d{8}$/.test(normalizePhone(phone));
+}
+
+function isValidTrxId(trx) {
+  return /^[A-Z0-9]{6,20}$/.test(String(trx || '').trim().toUpperCase());
+}
+
+function hashUserPassword(password, saltHex) {
+  const salt = saltHex ? Buffer.from(saltHex, 'hex') : crypto.randomBytes(16);
+  const hash = crypto.scryptSync(String(password || ''), salt, 32);
+  return { salt: salt.toString('hex'), hash: hash.toString('hex') };
+}
+
+function verifyUserPassword(user, password) {
+  if (!user?.salt || !user?.passHash) return false;
+  const { hash } = hashUserPassword(password, user.salt);
+  const a = Buffer.from(hash, 'hex');
+  const b = Buffer.from(user.passHash, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function createSignedToken(payloadObj, ttlMs) {
+  const payload = Buffer.from(JSON.stringify({ ...payloadObj, exp: Date.now() + ttlMs })).toString('base64url');
+  const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifySignedToken(token, expectedRole) {
+  if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+  const [payload, sig] = token.split('.');
+  const expected = crypto.createHmac('sha256', TOKEN_SECRET).update(payload).digest('base64url');
+  const sigBuf = Buffer.from(sig || '');
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+  try {
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (Number(data.exp) <= Date.now()) return null;
+    if (expectedRole && data.role !== expectedRole) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+async function notifyAdminTelegram(text) {
+  if (!ADMIN_TG_BOT_TOKEN || !ADMIN_TG_CHAT_ID) return;
+  try {
+    await fetch(`https://api.telegram.org/bot${ADMIN_TG_BOT_TOKEN}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: ADMIN_TG_CHAT_ID, text }),
+    });
+  } catch {}
+}
 
 // Hash admin password at startup with scrypt for constant-time verification
 const ADMIN_SALT = crypto.randomBytes(16);
@@ -35,24 +100,33 @@ function verifyAdminPassword(username, password) {
 }
 
 function createAdminToken() {
-  const payload = Buffer.from(JSON.stringify({ u: ADMIN_USER, exp: Date.now() + ADMIN_TOKEN_TTL_MS })).toString('base64url');
-  const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(payload).digest('base64url');
-  return `${payload}.${sig}`;
+  return createSignedToken({ role: 'admin', u: ADMIN_USER }, ADMIN_TOKEN_TTL_MS);
 }
 
 function verifyAdminToken(token) {
-  if (!token || typeof token !== 'string' || !token.includes('.')) return false;
-  const [payload, sig] = token.split('.');
-  const expected = crypto.createHmac('sha256', TOKEN_SECRET).update(payload).digest('base64url');
-  const sigBuf = Buffer.from(sig || '');
-  const expBuf = Buffer.from(expected);
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) return false;
-  try {
-    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    return data.u === ADMIN_USER && Number(data.exp) > Date.now();
-  } catch {
-    return false;
+  const data = verifySignedToken(token, 'admin');
+  return !!(data && data.u === ADMIN_USER);
+}
+
+function createUserToken(user) {
+  return createSignedToken({ role: 'user', uid: user.id, phone: user.phone }, USER_TOKEN_TTL_MS);
+}
+
+function getUserFromReq(req, fallbackToken = '') {
+  const auth = req.headers.authorization || '';
+  const tok = fallbackToken || (auth.startsWith('Bearer ') ? auth.slice(7).trim() : '');
+  const data = verifySignedToken(tok, 'user');
+  if (!data?.phone) return null;
+  return db.users?.[data.phone] || null;
+}
+
+function requireUser(req, res) {
+  const user = getUserFromReq(req);
+  if (!user) {
+    sendJson(res, 401, { error: 'Please sign in to your account first.' });
+    return null;
   }
+  return user;
 }
 
 function defaultDb() {
@@ -69,7 +143,8 @@ function defaultDb() {
       apkUrl: 'https://github.com/Jahirul077/Tele2Drive-Mobile/releases/latest/download/Tele2Drive-Mobile.apk',
       pwaUrl: 'https://jahirul077.github.io/Tele2Drive-Mobile/',
     },
-    codes: {}, // KEY (MS-XXXX-XXXX-XXXX) -> { code, active, durationDays, createdAt, activatedAt, expiresAt, deviceId, deviceName, platform, appVersion, lastSeenAt, customerName, customerPhone, note, orderId, blockedAttempts }
+    users: {}, // normalized phone (01XXXXXXXXX) -> { id, name, phone, email, salt, passHash, createdAt }
+    codes: {}, // KEY (MS-XXXX-XXXX-XXXX) -> ...
     orders: [], // [{ id, name, phone, method, trxId, amount, status: pending|approved|rejected, code, reason, createdAt, updatedAt }]
     attempts: [], // [{ at, code, deviceId, deviceName, platform, ip, reason }]
   };
@@ -84,7 +159,12 @@ function ensureDb() {
   }
   try {
     const parsed = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
-    return { ...defaultDb(), ...parsed, settings: { ...defaultDb().settings, ...(parsed.settings || {}) } };
+    return {
+      ...defaultDb(),
+      ...parsed,
+      users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
+      settings: { ...defaultDb().settings, ...(parsed.settings || {}) },
+    };
   } catch {
     const fallback = defaultDb();
     saveDb(fallback);
@@ -257,7 +337,50 @@ function createCodeRecord({ durationDays, customerName, customerPhone, customerE
 // ---------- Real-Time SSE Registry ----------
 const licenseStreams = new Map(); // CODE -> Set<{ res, deviceId }>
 const adminStreams = new Set(); // Set<res>
-const orderStreams = new Set(); // Set<{ res, orderId, trxId, phone }>
+const userStreams = new Map(); // PHONE -> Set<res>
+
+function pushUserUpdate(phone, type = 'updated') {
+  const key = normalizePhone(phone);
+  const set = userStreams.get(key);
+  if (!set || !set.size) return;
+  for (const res of [...set]) {
+    writeSse(res, 'account', { type, at: new Date().toISOString() });
+  }
+}
+
+function buildUserAccountPayload(user) {
+  const now = Date.now();
+  const phone = normalizePhone(user.phone);
+  const orders = db.orders
+    .filter((o) => normalizePhone(o.userPhone || o.phone) === phone || o.userId === user.id)
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+    .map((o) => {
+      const codeRec = o.code ? db.codes[o.code] : null;
+      return {
+        id: o.id,
+        method: o.method,
+        senderPhone: o.phone,
+        trxId: o.trxId,
+        amount: o.amount,
+        status: o.status,
+        reason: o.reason || '',
+        code: o.status === 'approved' ? o.code : null,
+        expiresAt: codeRec?.expiresAt || null,
+        codeStatus: codeRec ? codePublicStatus(codeRec, now) : null,
+        deviceName: codeRec?.deviceName || null,
+        createdAt: o.createdAt,
+        updatedAt: o.updatedAt,
+      };
+    });
+  const hasApproved = orders.some((o) => o.status === 'approved' && o.code);
+  return {
+    user: { id: user.id, name: user.name, phone: user.phone, email: user.email || '', createdAt: user.createdAt },
+    hasApproved,
+    apkUrl: hasApproved ? db.settings.apkUrl : null,
+    pwaUrl: hasApproved ? db.settings.pwaUrl : null,
+    orders,
+  };
+}
 
 function writeSse(res, event, data) {
   try {
@@ -311,27 +434,8 @@ function pushAdminEvent(type, extra = {}) {
 }
 
 function pushOrderUpdate(order) {
-  if (!orderStreams.size || !order) return;
-  const payload = {
-    id: order.id,
-    status: order.status,
-    code: order.status === 'approved' ? order.code : null,
-    apkUrl: order.status === 'approved' ? db.settings.apkUrl : null,
-    pwaUrl: order.status === 'approved' ? db.settings.pwaUrl : null,
-    reason: order.reason || '',
-    amount: order.amount,
-    method: order.method,
-    trxId: order.trxId,
-  };
-  for (const s of [...orderStreams]) {
-    if (
-      s.query === order.id.toUpperCase() ||
-      s.query === order.trxId.toUpperCase() ||
-      s.query === order.phone.replace(/\s+/g, '').toUpperCase()
-    ) {
-      writeSse(s.res, 'order', payload);
-    }
-  }
+  if (!order) return;
+  pushUserUpdate(order.userPhone || order.phone, `order_${order.status}`);
 }
 
 // Keep proxies/CDNs alive with lightweight SSE ping every 25s
@@ -341,11 +445,13 @@ const sseHeartbeat = setInterval(() => {
       try { c.res.write(': ping\n\n'); } catch {}
     }
   }
+  for (const set of userStreams.values()) {
+    for (const res of set) {
+      try { res.write(': ping\n\n'); } catch {}
+    }
+  }
   for (const res of adminStreams) {
     try { res.write(': ping\n\n'); } catch {}
-  }
-  for (const s of orderStreams) {
-    try { s.res.write(': ping\n\n'); } catch {}
   }
 }, 25000);
 sseHeartbeat.unref?.();
@@ -459,8 +565,25 @@ function buildOverview() {
   const pendingAmount = db.orders
     .filter((o) => o.status === 'pending')
     .reduce((sum, o) => sum + (Number(o.amount) || 0), 0);
+  const accounts = Object.values(db.users || {})
+    .map((u) => {
+      const myOrders = db.orders.filter((o) => normalizePhone(o.userPhone || o.phone) === normalizePhone(u.phone) || o.userId === u.id);
+      const latestApproved = myOrders.find((o) => o.status === 'approved' && o.code);
+      return {
+        id: u.id,
+        name: u.name,
+        phone: u.phone,
+        email: u.email || '',
+        createdAt: u.createdAt,
+        orderCount: myOrders.length,
+        pendingCount: myOrders.filter((o) => o.status === 'pending').length,
+        activeCode: latestApproved?.code || null,
+      };
+    })
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
   const stats = {
     totalCodes: codes.length,
+    totalAccounts: accounts.length,
     active: codes.filter((c) => c.status === 'active').length,
     unused: codes.filter((c) => c.status === 'unused').length,
     expiringSoon,
@@ -476,6 +599,7 @@ function buildOverview() {
   return {
     stats,
     settings: db.settings,
+    accounts,
     codes,
     orders: db.orders.slice().sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))),
     attempts: db.attempts.slice(0, 300),
@@ -522,40 +646,51 @@ const server = http.createServer(async (req, res) => {
         supportUrl: db.settings.supportUrl,
       });
     }
-    if (req.method === 'POST' && pathname === '/api/orders') {
+    // ---------- Customer Auth & My Account API ----------
+    if (req.method === 'POST' && pathname === '/api/auth/register') {
       const body = await readJsonBody(req);
       const name = String(body.name || '').trim().slice(0, 80);
-      const phone = String(body.phone || '').trim().slice(0, 32);
-      const method = String(body.method || 'bKash').trim().slice(0, 20);
-      const trxId = String(body.trxId || '').trim().toUpperCase().slice(0, 64);
-      if (!name || !phone || !trxId) {
-        return sendJson(res, 400, { error: 'Name, phone number, and Transaction ID are required.' });
-      }
-      if (db.orders.some((o) => o.trxId === trxId)) {
-        return sendJson(res, 409, { error: 'This Transaction ID was already submitted.' });
-      }
-      const id = `ORD-${Date.now().toString(36).toUpperCase()}`;
-      const order = {
-        id,
+      const phone = normalizePhone(body.phone);
+      const email = String(body.email || '').trim().slice(0, 120);
+      const password = String(body.password || '');
+      if (name.length < 2) return sendJson(res, 400, { error: 'Enter your full name (at least 2 characters).' });
+      if (!isValidBdPhone(phone)) return sendJson(res, 400, { error: 'Enter a valid 11-digit BD phone number (01XXXXXXXXX).' });
+      if (password.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters.' });
+      if (db.users[phone]) return sendJson(res, 409, { error: 'An account with this phone number already exists. Please sign in.' });
+      const { salt, hash } = hashUserPassword(password);
+      const user = {
+        id: `USR-${Date.now().toString(36).toUpperCase()}`,
         name,
         phone,
-        method,
-        trxId,
-        amount: db.settings.priceBdt || 500,
-        status: 'pending',
-        code: null,
-        reason: '',
+        email,
+        salt,
+        passHash: hash,
         createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
       };
-      db.orders.unshift(order);
+      db.users[phone] = user;
       saveDb();
-      pushAdminEvent('order_created', { orderId: order.id });
-      return sendJson(res, 201, { ok: true, order: { id: order.id, status: order.status, amount: order.amount, trxId: order.trxId } });
+      pushAdminEvent('user_registered', { phone });
+      return sendJson(res, 201, { ok: true, token: createUserToken(user), ...buildUserAccountPayload(user) });
     }
-    if (req.method === 'GET' && pathname === '/api/orders/stream') {
-      const q = String(parsedUrl.searchParams.get('query') || '').trim().toUpperCase().replace(/\s+/g, '');
-      if (!q) return sendJson(res, 400, { error: 'query required' });
+    if (req.method === 'POST' && pathname === '/api/auth/login') {
+      const body = await readJsonBody(req);
+      const phone = normalizePhone(body.phone);
+      const password = String(body.password || '');
+      const user = db.users[phone];
+      if (!user || !verifyUserPassword(user, password)) {
+        return sendJson(res, 401, { error: 'Invalid phone number or password.' });
+      }
+      return sendJson(res, 200, { ok: true, token: createUserToken(user), ...buildUserAccountPayload(user) });
+    }
+    if (req.method === 'GET' && pathname === '/api/me') {
+      const user = requireUser(req, res);
+      if (!user) return;
+      return sendJson(res, 200, { ok: true, ...buildUserAccountPayload(user) });
+    }
+    if (req.method === 'GET' && pathname === '/api/me/stream') {
+      const tok = String(parsedUrl.searchParams.get('token') || '').trim();
+      const user = getUserFromReq(req, tok);
+      if (!user) return sendJson(res, 401, { error: 'Sign in required.' });
       setCors(res);
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
@@ -563,35 +698,65 @@ const server = http.createServer(async (req, res) => {
         Connection: 'keep-alive',
         'X-Accel-Buffering': 'no',
       });
-      const sub = { res, query: q };
-      orderStreams.add(sub);
-      writeSse(res, 'connected', { ok: true });
-      req.on('close', () => orderStreams.delete(sub));
+      const key = normalizePhone(user.phone);
+      if (!userStreams.has(key)) userStreams.set(key, new Set());
+      userStreams.get(key).add(res);
+      writeSse(res, 'account', { type: 'connected' });
+      req.on('close', () => {
+        const set = userStreams.get(key);
+        if (set) {
+          set.delete(res);
+          if (!set.size) userStreams.delete(key);
+        }
+      });
       return;
     }
-    if (req.method === 'GET' && pathname === '/api/orders/status') {
-      const q = String(parsedUrl.searchParams.get('query') || '').trim().toUpperCase();
-      if (!q) return sendJson(res, 400, { error: 'Enter Order ID, TrxID, or phone number.' });
-      const matches = db.orders.filter(
-        (o) => o.id.toUpperCase() === q || o.trxId.toUpperCase() === q || o.phone.replace(/\s+/g, '') === q.replace(/\s+/g, '')
-      );
-      if (!matches.length) return sendJson(res, 404, { error: 'No matching order found.' });
-      return sendJson(res, 200, {
+
+    // ---------- Authenticated Order Submission (NEVER auto-approves!) ----------
+    if (req.method === 'POST' && pathname === '/api/orders') {
+      const user = requireUser(req, res);
+      if (!user) return;
+      const body = await readJsonBody(req);
+      const method = String(body.method || 'bKash').trim();
+      const senderPhone = normalizePhone(body.senderPhone || user.phone);
+      const trxId = String(body.trxId || '').trim().toUpperCase();
+      if (!['bKash', 'Nagad', 'Rocket'].includes(method)) {
+        return sendJson(res, 400, { error: 'Select bKash, Nagad, or Rocket.' });
+      }
+      if (!isValidBdPhone(senderPhone)) {
+        return sendJson(res, 400, { error: 'Enter a valid 11-digit payment sender number (01XXXXXXXXX).' });
+      }
+      if (!isValidTrxId(trxId)) {
+        return sendJson(res, 400, { error: 'Enter a valid Transaction ID (6–20 letters/numbers only, no spaces).' });
+      }
+      if (db.orders.some((o) => o.trxId === trxId)) {
+        return sendJson(res, 409, { error: 'This Transaction ID has already been submitted.' });
+      }
+      const id = `ORD-${Date.now().toString(36).toUpperCase()}`;
+      const order = {
+        id,
+        userId: user.id,
+        userPhone: user.phone,
+        name: user.name,
+        phone: senderPhone,
+        method,
+        trxId,
+        amount: db.settings.priceBdt || 500,
+        status: 'pending', // ALWAYS pending until admin verifies bKash/Nagad SMS and clicks Approve!
+        code: null,
+        reason: '',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      db.orders.unshift(order);
+      saveDb();
+      pushAdminEvent('order_created', { orderId: order.id, name: order.name, amount: order.amount, trxId: order.trxId });
+      notifyAdminTelegram(
+        `New MeghSilo Order!\nOrder: ${order.id}\nUser: ${order.name} (${user.phone})\nSender: ${order.phone}\nMethod: ${order.method} — ৳${order.amount}\nTrxID: ${order.trxId}\n\nVerify your bKash/Nagad SMS and approve in /admin.`
+      ).catch(() => {});
+      return sendJson(res, 201, {
         ok: true,
-        orders: matches.map((o) => ({
-          id: o.id,
-          name: o.name,
-          method: o.method,
-          trxId: o.trxId,
-          amount: o.amount,
-          status: o.status,
-          code: o.status === 'approved' ? o.code : null,
-          apkUrl: o.status === 'approved' ? db.settings.apkUrl : null,
-          pwaUrl: o.status === 'approved' ? db.settings.pwaUrl : null,
-          reason: o.reason || '',
-          expiresAt: o.code && db.codes[o.code] ? db.codes[o.code].expiresAt : null,
-          createdAt: o.createdAt,
-        })),
+        order: { id: order.id, status: 'pending', amount: order.amount, method: order.method, trxId: order.trxId },
       });
     }
     if (req.method === 'POST' && pathname === '/api/license/activate') {
@@ -738,6 +903,7 @@ const server = http.createServer(async (req, res) => {
           }
           saveDb();
           pushLicenseState(code);
+          if (entry.customerPhone) pushUserUpdate(entry.customerPhone, 'code_updated');
           pushAdminEvent('code_updated', { code });
           return sendJson(res, 200, { ok: true, code: { ...entry, status: codePublicStatus(entry), isOnline: isCodeOnline(code) } });
         }

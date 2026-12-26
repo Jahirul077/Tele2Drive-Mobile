@@ -36,11 +36,13 @@
 
     <!-- Dashboard -->
     <div id="dashView" class="hidden">
+      <div id="liveOrderAlert" class="notice ok hidden" style="margin-bottom:12px"></div>
       <div class="stats" id="statsGrid"></div>
 
       <div class="tabs">
         <button class="tab active" data-tab="codes">Users & Codes</button>
-        <button class="tab" data-tab="orders">Orders</button>
+        <button class="tab" data-tab="orders" id="tabBtnOrders">Orders</button>
+        <button class="tab" data-tab="accounts">Accounts</button>
         <button class="tab" data-tab="attempts">Blocked Attempts</button>
         <button class="tab" data-tab="settings">Settings</button>
       </div>
@@ -132,6 +134,26 @@
         </div>
       </div>
 
+      <!-- Registered Customer Accounts Tab -->
+      <div id="tab-accounts" class="card hidden">
+        <h3>Registered Website Accounts</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Phone</th>
+                <th>Email</th>
+                <th>Orders</th>
+                <th>Activation Code</th>
+                <th>Joined</th>
+              </tr>
+            </thead>
+            <tbody id="accountsBody"></tbody>
+          </table>
+        </div>
+      </div>
+
       <!-- Attempts Tab -->
       <div id="tab-attempts" class="card hidden">
         <div class="row" style="justify-content:space-between;margin-bottom:10px">
@@ -214,7 +236,18 @@
         adminStream.addEventListener('error', () => {
           document.getElementById('liveBadge').classList.add('hidden');
         });
-        adminStream.addEventListener('update', () => {
+        adminStream.addEventListener('update', (ev) => {
+          try {
+            const p = JSON.parse(ev.data || '{}');
+            if (p.type === 'order_created') {
+              document.title = `(!) NEW ORDER — MeghSilo Admin`;
+              const banner = document.getElementById('liveOrderAlert');
+              if (banner) {
+                banner.textContent = `NEW PAYMENT ORDER: ${p.name || ''} — ৳${p.amount || 500} (TrxID: ${p.trxId || ''}). Match SMS before approving!`;
+                banner.classList.remove('hidden');
+              }
+            }
+          } catch {}
           clearTimeout(refreshTimer);
           refreshTimer = setTimeout(() => { loadOverview().catch(() => {}); }, 250);
         });
@@ -269,7 +302,8 @@
       if (!overview) return;
       const st = overview.stats;
       document.getElementById('statsGrid').innerHTML = `
-        <div class="stat"><b>${st.totalCodes}</b><span>Total Users / Codes</span></div>
+        <div class="stat"><b>${st.totalAccounts || 0}</b><span>Accounts</span></div>
+        <div class="stat"><b>${st.totalCodes}</b><span>Total Codes</span></div>
         <div class="stat green"><b>${st.onlineNow || 0}</b><span>● Online Now</span></div>
         <div class="stat green"><b>${st.active}</b><span>Active Devices</span></div>
         <div class="stat"><b>${st.unused}</b><span>Not Installed</span></div>
@@ -277,10 +311,12 @@
         <div class="stat amber"><b>${st.pendingOrders}</b><span>Pending (৳${st.pendingAmount || 0})</span></div>
         <div class="stat green"><b>৳${st.totalRevenue || 0}</b><span>Total Revenue</span></div>
         <div class="stat red"><b>${st.blockedAttempts}</b><span>Blocked Shares</span></div>
-        <div class="stat red"><b>${st.disabled + st.expired}</b><span>Off / Expired</span></div>
       `;
+      const ob = document.getElementById('tabBtnOrders');
+      if (ob) ob.textContent = st.pendingOrders ? `Orders (${st.pendingOrders} New)` : 'Orders';
       renderCodes();
       renderOrders();
+      renderAccounts();
       renderAttempts();
       const s = overview.settings || {};
       document.getElementById('setPriceBdt').value = s.priceBdt ?? 500;
@@ -479,6 +515,19 @@
       `).join('') || '<tr><td colspan="6" class="muted">No matching orders.</td></tr>';
     }
 
+    function renderAccounts() {
+      document.getElementById('accountsBody').innerHTML = (overview?.accounts || []).map((u) => `
+        <tr>
+          <td><b>${esc(u.name)}</b></td>
+          <td class="mono">${esc(u.phone)}</td>
+          <td>${esc(u.email || '-')}</td>
+          <td>${u.orderCount}${u.pendingCount ? ` <span class="badge pending">${u.pendingCount} pending</span>` : ''}</td>
+          <td class="mono">${u.activeCode ? esc(u.activeCode) : '<span class="muted">None</span>'}</td>
+          <td>${fmt(u.createdAt)}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="6" class="muted">No registered customer accounts yet.</td></tr>';
+    }
+
     function renderAttempts() {
       const reason = document.getElementById('attemptReason').value;
       const q = document.getElementById('attemptSearch').value.trim().toLowerCase();
@@ -644,9 +693,13 @@
       btn.addEventListener('click', () => {
         document.querySelectorAll('.tab').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
-        ['codes', 'orders', 'attempts', 'settings'].forEach((t) => {
+        ['codes', 'orders', 'accounts', 'attempts', 'settings'].forEach((t) => {
           document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== btn.dataset.tab);
         });
+        if (btn.dataset.tab === 'orders') {
+          document.title = 'MeghSilo — User & Admin Panel';
+          document.getElementById('liveOrderAlert')?.classList.add('hidden');
+        }
       })
     );
 
