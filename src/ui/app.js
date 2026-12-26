@@ -653,9 +653,14 @@ function renderTransfersTab() {
 function renderPhotosBackupCard() {
   const mb = state.mediaBackup || {};
   const albums = mb.albums || [];
-  const selectedIds = new Set(mb.albumIds || []);
+  const albumIds = Array.isArray(mb.albumIds) ? mb.albumIds : [];
+  const albumNames = mb.albumNames || {};
   const prog = mb.progress;
   const pct = prog && prog.total > 0 ? Math.min(100, Math.round((prog.done / prog.total) * 100)) : 0;
+  const selectedLabels = albumIds.map((id) => {
+    const found = albums.find((a) => a.id === id);
+    return found ? found.name : albumNames[id] || 'Folder';
+  });
 
   return `
     <div class="card">
@@ -663,13 +668,13 @@ function renderPhotosBackupCard() {
         <h2 class="grow">Photos Auto-Backup</h2>
         ${mb.backedUpCount ? `<small class="muted">${mb.backedUpCount} saved</small>` : ''}
       </div>
-      <p>Automatically backs up new photos from selected phone folders whenever you open the app (no background service, battery friendly).</p>
+      <p>Pick exactly which phone folders should sync. Unchecked folders will <b>never</b> upload.</p>
       ${
         !mb.available
           ? `<div class="notice info">Gallery auto-backup runs on the Android app.</div>`
           : `
         <label class="switch-row">
-          <div><b>Auto-backup on app open</b><small>Checks selected albums when MeghSilo starts</small></div>
+          <div><b>Auto-backup on app open</b><small>Syncs only your selected folders below</small></div>
           <input type="checkbox" id="chkBackupEnabled" ${mb.enabled ? 'checked' : ''} />
         </label>
         <label class="switch-row">
@@ -677,7 +682,7 @@ function renderPhotosBackupCard() {
           <input type="checkbox" id="chkBackupWifi" ${mb.wifiOnly ? 'checked' : ''} />
         </label>
         <label class="switch-row">
-          <div><b>Include Videos</b><small>Also back up videos in selected albums</small></div>
+          <div><b>Include Videos</b><small>Also back up videos in selected folders</small></div>
           <input type="checkbox" id="chkBackupVideos" ${mb.includeVideos ? 'checked' : ''} />
         </label>
         <label class="field">
@@ -689,27 +694,15 @@ function renderPhotosBackupCard() {
         </label>
 
         <div class="row">
-          <span class="muted" style="font-size:12.5px;flex:1">Phone albums (${selectedIds.size} selected)</span>
-          <button class="btn small secondary" id="btnLoadAlbums">${albums.length ? 'Refresh Albums' : 'Select Albums'}</button>
+          <span class="muted" style="font-size:12.5px;flex:1"><b>Synced Folders (${selectedLabels.length})</b></span>
+          <button class="btn small ${selectedLabels.length ? 'secondary' : 'primary'}" id="btnEditAlbums">${selectedLabels.length ? `${icons.edit} Edit Folders` : `${icons.plus} Select Folders`}</button>
         </div>
         ${
-          albums.length
-            ? `<div id="albumPickerList">
-                 ${albums
-                   .map(
-                     (a) => `
-                   <label class="check-row">
-                     <input type="checkbox" data-album-id="${esc(a.id)}" ${selectedIds.has(a.id) ? 'checked' : ''} />
-                     <div class="check-meta">
-                       <b>${esc(a.name)}</b>
-                       <small>${a.count} item(s)</small>
-                     </div>
-                   </label>`
-                   )
-                   .join('')}
-               </div>
-               <small class="muted">Changes save & auto-backup immediately.</small>`
-            : ''
+          selectedLabels.length
+            ? `<div class="album-chips">
+                 ${selectedLabels.map((nm) => `<span class="album-chip">${icons.check}${esc(nm)}</span>`).join('')}
+               </div>`
+            : `<p class="muted" style="font-size:12px">No folders selected — nothing will auto-sync until you pick folders and tap <b>OK</b>.</p>`
         }
 
         ${
@@ -727,7 +720,7 @@ function renderPhotosBackupCard() {
           ${
             mb.running
               ? `<button class="btn danger full" id="btnBackupStop">${icons.x} Stop Backup</button>`
-              : `<button class="btn primary grow" id="btnBackupNow">${icons.upload} Backup Now</button>
+              : `<button class="btn primary grow" id="btnBackupNow" ${selectedLabels.length ? '' : 'disabled'}>${icons.upload} Backup Now</button>
                  ${mb.backedUpCount ? `<button class="btn secondary small" id="btnBackupReset">Re-upload All</button>` : ''}`
           }
         </div>
@@ -847,7 +840,7 @@ function renderSettingsTab() {
           ? `<div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.7.2')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.7.3')}</small>
       </div>
       <p>
         ${
@@ -1002,7 +995,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>About MeghSilo</h2>
-      <p>Version 0.7.2${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
+      <p>Version 0.7.3${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }
@@ -1173,6 +1166,51 @@ function renderModal() {
           <div class="row" style="margin-top:6px">
             <button class="btn secondary grow" id="btnCopyInviteLink">${icons.link} Copy Link</button>
             <button class="btn primary grow" id="btnShareInviteLink">${icons.share} Share</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (modal.kind === 'albums') {
+    const albums = modal.albums || [];
+    const draft = modal.draftIds || new Set();
+    return `
+      <div class="overlay center" id="modalOverlay">
+        <div class="sheet">
+          <div class="row">
+            <div class="sheet-title grow" style="margin:0">Select Folders to Sync</div>
+            <button class="icon-btn" id="btnModalCancel">${icons.x}</button>
+          </div>
+          <div class="row" style="justify-content:space-between;margin-bottom:4px">
+            <small class="muted" id="albumDraftCount">${draft.size} folder(s) selected</small>
+            <div class="row" style="gap:6px">
+              <button class="btn small secondary" id="btnAlbumsSelectAll" type="button">Select All</button>
+              <button class="btn small secondary" id="btnAlbumsClearAll" type="button">Clear All</button>
+            </div>
+          </div>
+          <div class="album-modal-list">
+            ${
+              albums.length
+                ? albums
+                    .map(
+                      (a) => `
+                    <label class="check-row">
+                      <input type="checkbox" data-draft-album="${esc(a.id)}" ${draft.has(a.id) ? 'checked' : ''} />
+                      <div class="check-meta">
+                        <b>${esc(a.name)}</b>
+                        <small>${a.count} item(s)</small>
+                      </div>
+                    </label>`
+                    )
+                    .join('')
+                : '<p class="muted" style="padding:14px 4px;text-align:center">No photo folders found on this device.</p>'
+            }
+          </div>
+          <small class="muted">Only checked folders will sync. Changes apply when you tap <b>OK</b>.</small>
+          <div class="row" style="margin-top:6px">
+            <button class="btn secondary grow" id="btnAlbumsCancel" type="button">Cancel</button>
+            <button class="btn primary grow" id="btnAlbumsSaveOk" type="button">${icons.check} OK — Save</button>
           </div>
         </div>
       </div>
@@ -1996,28 +2034,20 @@ function bindEvents({ contentOnly = false, modalOnly = false } = {}) {
     await engine.mediaBackup.updateSettings({ destFolder: norm(val) });
     toast('Backup folder saved.');
   });
-  on('btnLoadAlbums', 'click', async () => {
+  on('btnEditAlbums', 'click', async () => {
     try {
-      await engine.mediaBackup.loadAlbums();
-      toast('Albums loaded.');
+      toast('Loading phone folders...');
+      const albums = await engine.mediaBackup.loadAlbums();
+      modal = {
+        kind: 'albums',
+        albums,
+        draftIds: new Set(engine.mediaBackup.settings.albumIds || []),
+      };
+      render();
     } catch (err) {
       toast(err.message, true);
     }
   });
-  // Persist every album checkbox immediately so adding a 4th album never gets wiped
-  // by background re-renders, and trigger auto-backup right away when enabled!
-  document.querySelectorAll('[data-album-id]').forEach((cb) =>
-    cb.addEventListener('change', async () => {
-      const ids = [];
-      document.querySelectorAll('[data-album-id]').forEach((x) => {
-        if (x.checked) ids.push(x.dataset.albumId);
-      });
-      await engine.mediaBackup.updateSettings({ albumIds: ids });
-      if (engine.mediaBackup.settings.enabled && ids.length) {
-        engine.mediaBackup.scheduleAutoRun(1200);
-      }
-    })
-  );
   on('btnBackupNow', 'click', async () => {
     try {
       const n = await engine.mediaBackup.runBackup({ manual: true });
@@ -2498,6 +2528,49 @@ function bindEvents({ contentOnly = false, modalOnly = false } = {}) {
     await engine.memories.removeGroup(mGroup.id);
     toast('Removed from Memories list.');
   });
+  // Album Picker Modal (draft changes — only saved & synced when user taps OK!)
+  const updateDraftCount = () => {
+    const el = document.getElementById('albumDraftCount');
+    if (el && modal?.draftIds) el.textContent = `${modal.draftIds.size} folder(s) selected`;
+  };
+  document.querySelectorAll('[data-draft-album]').forEach((cb) =>
+    cb.addEventListener('change', () => {
+      if (!modal?.draftIds) return;
+      if (cb.checked) modal.draftIds.add(cb.dataset.draftAlbum);
+      else modal.draftIds.delete(cb.dataset.draftAlbum);
+      updateDraftCount();
+    })
+  );
+  on('btnAlbumsSelectAll', 'click', () => {
+    if (!modal?.albums) return;
+    modal.draftIds = new Set(modal.albums.map((a) => a.id));
+    document.querySelectorAll('[data-draft-album]').forEach((cb) => { cb.checked = true; });
+    updateDraftCount();
+  });
+  on('btnAlbumsClearAll', 'click', () => {
+    if (!modal) return;
+    modal.draftIds = new Set();
+    document.querySelectorAll('[data-draft-album]').forEach((cb) => { cb.checked = false; });
+    updateDraftCount();
+  });
+  on('btnAlbumsCancel', 'click', closeModal);
+  on('btnAlbumsSaveOk', 'click', async () => {
+    const albums = modal?.albums || [];
+    const ids = [...(modal?.draftIds || [])];
+    const names = { ...(engine.mediaBackup.settings.albumNames || {}) };
+    for (const a of albums) names[a.id] = a.name;
+    closeModal();
+    await engine.mediaBackup.updateSettings({ albumIds: ids, albumNames: names });
+    if (ids.length) {
+      toast(`Saved ${ids.length} folder(s) for sync.`);
+      if (engine.mediaBackup.settings.enabled) {
+        engine.mediaBackup.scheduleAutoRun(700);
+      }
+    } else {
+      toast('All folders unchecked — auto-sync paused.');
+    }
+  });
+
   document.querySelectorAll('[data-pick-mem-cand]').forEach((btn) =>
     btn.addEventListener('click', async () => {
       const c = modal?.candidates?.[parseInt(btn.dataset.pickMemCand, 10)];

@@ -14,6 +14,7 @@ const DEFAULT_SETTINGS = {
   includeVideos: false,
   destFolder: '/Mobile Photos',
   albumIds: [],
+  albumNames: {},
   lastRun: null,
 };
 
@@ -63,6 +64,7 @@ export class MediaBackupManager {
       includeVideos: !!s.includeVideos,
       destFolder: s.destFolder || '/Mobile Photos',
       albumIds: Array.isArray(s.albumIds) ? s.albumIds : [],
+      albumNames: s.albumNames && typeof s.albumNames === 'object' ? s.albumNames : {},
       lastRun: s.lastRun || null,
       backedUpCount: Object.keys(this.ledger).length,
       albums: this.albums,
@@ -93,7 +95,19 @@ export class MediaBackupManager {
   }
 
   async updateSettings(patch) {
+    const prevIds = new Set(this.settings.albumIds || []);
     this.e.config.mediaBackup = { ...this.settings, ...patch };
+    if (patch && Array.isArray(patch.albumIds)) {
+      const nextIds = new Set(patch.albumIds);
+      const removedAny = [...prevIds].some((id) => !nextIds.has(id));
+      if (removedAny && this.running) {
+        this.cancelled = true;
+        this.lastStatus = 'Updated folder selection — stopped previous backup.';
+      }
+      if (!nextIds.size) {
+        clearTimeout(this._autoTimer);
+      }
+    }
     await this.e._saveConfig();
     this.e._emit();
   }
@@ -115,13 +129,10 @@ export class MediaBackupManager {
     }
     const r = await MediaBackup.listAlbums({ includeVideos: this.settings.includeVideos });
     this.albums = r.albums || [];
-    // First time: auto-select Camera album if nothing selected yet
-    if (!this.settings.albumIds.length && this.albums.length) {
-      const cam = this.albums.find((a) => /^camera$/i.test(a.name));
-      if (cam) {
-        await this.updateSettings({ albumIds: [cam.id] });
-      }
-    }
+    // Update stored display names for already-selected albums without auto-selecting unwanted ones
+    const names = { ...(this.settings.albumNames || {}) };
+    for (const a of this.albums) names[a.id] = a.name;
+    await this.updateSettings({ albumNames: names });
     this.e._emit();
     return this.albums;
   }

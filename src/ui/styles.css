@@ -1245,3 +1245,32 @@ button, .file-item, .grid-tile, .crumb, .nav-btn, .sheet-action {
 .pay-badge.bkash { background: #e2136e; }
 .pay-badge.nagad { background: #f6821f; }
 .pay-val { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; color: var(--text); word-break: break-all; }
+
+/* Selected Backup Folder Chips */
+.album-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.album-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(79, 220, 124, 0.14);
+  border: 1px solid rgba(79, 220, 124, 0.38);
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 600;
+}
+.album-chip svg { width: 13px; height: 13px; }
+.album-modal-list {
+  max-height: 48vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 4px 10px;
+  background: var(--bg);
+}
