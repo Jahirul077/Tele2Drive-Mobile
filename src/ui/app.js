@@ -862,7 +862,7 @@ function renderSettingsTab() {
           ? `<div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.8.2')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.8.3')}</small>
       </div>
       <p>
         ${
@@ -1049,7 +1049,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>About MeghSilo</h2>
-      <p>Version 0.8.2${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
+      <p>Version 0.8.3${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }
@@ -1612,12 +1612,14 @@ function computeContentSig() {
 
 function computeRenderSig() {
   const s = state;
+  // MUST check 'booting' before '!s.license?.active' to match render() order,
+  // otherwise exiting 'booting' keeps the same 'lic|...' signature and freezes on "Starting MeghSilo..."!
+  if (s.status === 'booting') return 'booting';
   // Isolate Activation Gate & Login screens from ALL unrelated background events
   // so Android/iOS soft keyboards NEVER bounce, close, or cancel paste!
   if (!s.license?.active) {
     return `lic|${s.license?.reason || ''}|${s.license?.checking}|${s.license?.error || ''}|${s.license?.serverUrl || ''}|${s.license?.deviceId || ''}|${showServerBox}`;
   }
-  if (s.status === 'booting') return 'booting';
   if (s.status !== 'connected' || modal?.kind === 'apikey') {
     return `auth|${s.status}|${s.offline}|${busyFlag}|${loginMode}|${!!s.qr?.dataUrl}|${s.apiSource}|${modal?.kind || ''}`;
   }
@@ -2824,6 +2826,14 @@ export async function startApp() {
   );
   render();
   showAppLockIfNeeded();
-  await engine.init();
+  try {
+    await engine.init();
+  } catch (err) {
+    console.error('engine.init failed:', err);
+    if (engine.status === 'booting') {
+      engine.status = engine._api() ? 'disconnected' : 'no-key';
+      engine._emitNow();
+    }
+  }
   showAppLockIfNeeded();
 }

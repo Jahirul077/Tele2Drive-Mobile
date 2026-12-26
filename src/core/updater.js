@@ -6,7 +6,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 const AppUpdater = registerPlugin('AppUpdater');
 
 export const REPO = 'Jahirul077/MeghSilo';
-export const FALLBACK_VERSION = '0.8.2';
+export const FALLBACK_VERSION = '0.8.3';
 const CHECK_INTERVAL_MS = 2 * 60 * 1000; // 2 min (latest.json has zero API rate limit!)
 const LATEST_JSON_URL = `https://github.com/${REPO}/releases/latest/download/latest.json`;
 const DIRECT_APK_URL = `https://github.com/${REPO}/releases/latest/download/MeghSilo.apk`;

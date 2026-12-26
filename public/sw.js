@@ -1,7 +1,7 @@
 // Lightweight Service Worker for MeghSilo iPhone/Web PWA.
 // Caches the app shell for instant 0ms launch & offline browsing of cached file lists.
 // Never intercepts Telegram WebSocket traffic, GitHub update checks, or cross-origin requests.
-const CACHE_NAME = 'meghsilo-shell-v1';
+const CACHE_NAME = 'meghsilo-shell-v2';
 const SHELL_FILES = [
   './',
   './index.html',
