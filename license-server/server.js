@@ -470,52 +470,54 @@ async function sheetSet(snapshot) {
 async function pullFromCloud({ mergeLocal = false } = {}) {
   if (!CLOUD_CONFIGURED) return { ok: true, skipped: true };
   let remote = null;
-  let lastErr = null;
+  let anySucceeded = false;
+  const errs = [];
   if (HAS_PG) {
     try {
       const r = await pgGet();
+      anySucceeded = true;
       if (!r.empty && r.db) remote = r.db;
     } catch (e) {
-      lastErr = e;
+      errs.push(`Postgres: ${e.message}`);
     }
   }
   if (!remote && HAS_UPSTASH) {
     try {
       const r = await upstashGet();
+      anySucceeded = true;
       if (!r.empty && r.db) remote = r.db;
     } catch (e) {
-      lastErr = e;
+      errs.push(`Upstash: ${e.message}`);
     }
   }
   if (!remote && HAS_SHEET) {
     try {
       const r = await sheetGet();
+      anySucceeded = true;
       if (!r.empty && r.db) remote = r.db;
     } catch (e) {
-      lastErr = e;
+      errs.push(`Sheet: ${e.message}`);
     }
   }
-  // If primary failed outright and we had no successful read from any provider, throw
-  if (!remote && lastErr) {
-    cloudLastError = lastErr.message;
-    throw lastErr;
+  // Only block cloud writes if EVERY configured provider failed to read
+  if (!anySucceeded) {
+    cloudLastError = errs.join(' | ') || 'All cloud providers failed';
+    throw new Error(cloudLastError);
   }
+  cloudLoaded = true;
+  cloudLastError = errs.length ? errs.join(' | ') : null;
   if (remote) {
     db = mergeLocal ? mergeDbs(remote, db) : remote;
     writeLocalDb(db);
-    cloudLoaded = true;
-    cloudLastError = null;
     cloudLastSyncedAt = new Date().toISOString();
-    return { ok: true, empty: false, users: Object.keys(db.users).length, orders: db.orders.length, codes: Object.keys(db.codes).length };
+    return { ok: true, empty: false, warning: cloudLastError, users: Object.keys(db.users).length, orders: db.orders.length, codes: Object.keys(db.codes).length };
   }
-  // Cloud connected and genuinely empty (brand-new sheet/Redis): safe to mark loaded!
-  cloudLoaded = true;
-  cloudLastError = null;
+  // At least one provider connected and genuinely empty (brand-new DB): safe to mark loaded!
   if (hasAnyData(db)) {
     cloudDirty = true;
     scheduleCloudFlush(100);
   }
-  return { ok: true, empty: true, users: Object.keys(db.users).length, orders: db.orders.length, codes: Object.keys(db.codes).length };
+  return { ok: true, empty: true, warning: cloudLastError, users: Object.keys(db.users).length, orders: db.orders.length, codes: Object.keys(db.codes).length };
 }
 
 async function loadCloudDbWithRetry(attempts = 3) {
