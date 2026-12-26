@@ -647,8 +647,16 @@ function renderSettingsTab() {
   const u = state.user || {};
   const cr = state.crypto || {};
   const up = state.updater || {};
+  const isIosWeb = !up.supported && /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.matchMedia('(display-mode: standalone)').matches && !window.navigator.standalone;
   return `<div class="stack">
-    <div class="card">
+    ${
+      isIosWeb
+        ? `<div class="card">
+             <h2>Install on iPhone</h2>
+             <p>Tap Safari's <b>Share</b> icon → <b>Add to Home Screen</b> to use <b>MeghSilo</b> fullscreen just like a native iOS app (no App Store needed!).</p>
+           </div>`
+        : up.supported
+          ? `<div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
         <small class="muted">v${esc(up.currentVersion || '0.4.4')}</small>
@@ -672,7 +680,9 @@ function renderSettingsTab() {
               : `<button class="btn secondary grow" id="btnCheckUpdate" ${up.checking ? 'disabled' : ''}>${icons.sync} ${up.checking ? 'Checking...' : 'Check for Updates'}</button>`
         }
       </div>
-    </div>
+    </div>`
+          : ''
+    }
 
     <div class="card">
       <h2>Account</h2>

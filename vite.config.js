@@ -32,6 +32,7 @@ function encodeBuiltinApiKey() {
 const BUILTIN_KEY = encodeBuiltinApiKey();
 
 export default defineConfig({
+  base: './',
   plugins: [
     nodePolyfills({
       include: ['buffer', 'process', 'events', 'stream', 'util', 'path', 'os', 'crypto', 'string_decoder', 'constants', 'vm'],
