@@ -650,32 +650,54 @@ function renderSyncTab() {
 
 function renderUpdateBanner() {
   const up = state.updater || {};
-  if (!up.showBanner || !up.available) return '';
-  const av = up.available;
-  const pct = up.progress?.pct || 0;
-  return `
-    <div class="update-banner">
-      <div class="row">
-        <div class="grow">
-          <b>Update available: ${esc(av.tag)}</b>
-          <small>${up.downloading ? `Downloading update... ${pct}%` : `Current: v${esc(up.currentVersion)} · Tap to install in-app`}</small>
+  let html = '';
+
+  if (up.showBanner && up.available) {
+    const av = up.available;
+    const pct = up.progress?.pct || 0;
+    const relTime = av.publishedAt ? ` · Released ${fmtTime(Date.parse(av.publishedAt))}` : '';
+    html += `
+      <div class="update-banner">
+        <div class="row">
+          <div class="grow">
+            <b>Update available: ${esc(av.tag)}</b>
+            <small>${up.downloading ? `Downloading update... ${pct}%` : `Current: v${esc(up.currentVersion)}${esc(relTime)} · Tap to install in-app`}</small>
+          </div>
+          ${up.downloading ? '' : `<button class="icon-btn" id="btnDismissUpdate" aria-label="Later">${icons.x}</button>`}
         </div>
-        ${up.downloading ? '' : `<button class="icon-btn" id="btnDismissUpdate" aria-label="Later">${icons.x}</button>`}
+        ${up.downloading ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}
+        ${up.lastError ? `<small class="red">${esc(up.lastError)}</small>` : ''}
+        ${
+          up.needPermission
+            ? `<div class="row">
+                 <button class="btn small secondary grow" id="btnUpdatePerm">Allow Installs</button>
+                 <button class="btn small primary grow" id="btnUpdateCached">Install Update</button>
+               </div>`
+            : !up.downloading
+              ? `<button class="btn small primary full" id="btnUpdateNow">${icons.download} Update Now${av.size > 0 ? ` (${fmtBytes(av.size)})` : ''}</button>`
+              : ''
+        }
       </div>
-      ${up.downloading ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}
-      ${up.lastError ? `<small class="red">${esc(up.lastError)}</small>` : ''}
-      ${
-        up.needPermission
-          ? `<div class="row">
-               <button class="btn small secondary grow" id="btnUpdatePerm">Allow Installs</button>
-               <button class="btn small primary grow" id="btnUpdateCached">Install Update</button>
-             </div>`
-          : !up.downloading
-            ? `<button class="btn small primary full" id="btnUpdateNow">${icons.download} Update Now${av.size > 0 ? ` (${fmtBytes(av.size)})` : ''}</button>`
-            : ''
-      }
-    </div>
-  `;
+    `;
+  }
+
+  if (up.showUpdatedNotice && up.justUpdatedVersion) {
+    const fromTxt = up.previousVersion ? `from v${esc(up.previousVersion)} · ` : '';
+    const whenTxt = up.lastUpdatedAt ? `Updated ${fmtTime(up.lastUpdatedAt)}` : 'Just updated';
+    html += `
+      <div class="update-banner is-updated">
+        <div class="row">
+          <div class="grow">
+            <b>App updated to v${esc(up.justUpdatedVersion)}</b>
+            <small>${fromTxt}${esc(whenTxt)}</small>
+          </div>
+          <button class="btn small secondary" id="btnDismissUpdated">Got it</button>
+        </div>
+      </div>
+    `;
+  }
+
+  return html;
 }
 
 function renderSettingsTab() {
@@ -702,6 +724,7 @@ function renderSettingsTab() {
             ? `<span class="green"><b>New version ready: ${esc(up.available.tag)}</b></span>`
             : `You're on the latest version. Last checked: ${fmtTime(up.lastCheck)}`
         }
+        ${up.lastUpdatedAt ? `<br/>Last updated: <b>${fmtTime(up.lastUpdatedAt)}</b>` : ''}
       </p>
       ${up.downloading ? `<div class="bar"><i style="width:${up.progress?.pct || 0}%"></i></div>` : ''}
       ${up.lastError ? `<p class="red" style="font-size:12px">${esc(up.lastError)}</p>` : ''}
@@ -836,7 +859,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>About MeghSilo</h2>
-      <p>Version 0.5.0 · Personal cloud drive powered by Telegram.<br/>Not affiliated with Telegram.</p>
+      <p>Version 0.5.0${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }
@@ -1039,7 +1062,7 @@ function renderMain() {
 
 function computeRenderSig() {
   const s = state;
-  const base = `${s.status}|${s.connecting}|${s.offline}|${activeTab}|${!!modal}|${modal?.kind || ''}|${busyFlag}|${s.updater?.showBanner}|${s.updater?.downloading}|${s.updater?.progress?.pct || 0}|${s.updater?.needPermission}|${s.updater?.lastError || ''}`;
+  const base = `${s.status}|${s.connecting}|${s.offline}|${activeTab}|${!!modal}|${modal?.kind || ''}|${busyFlag}|${s.updater?.showBanner}|${s.updater?.showUpdatedNotice}|${s.updater?.justUpdatedVersion || ''}|${s.updater?.lastUpdatedAt || 0}|${s.updater?.downloading}|${s.updater?.progress?.pct || 0}|${s.updater?.needPermission}|${s.updater?.lastError || ''}`;
   if (s.status !== 'connected') return base + `|${loginMode}|${!!s.qr?.dataUrl}|${s.apiSource}`;
   if (activeTab === 'files') {
     return `${base}|${currentPath}|${searchQuery}|${viewMode}|${sortMode}|${themeMode}|${s.security?.hiddenUnlocked}|${(s.security?.hiddenFolders || []).join(',')}|${s.stats?.files || 0}|${s.stats?.dirs || 0}|${s.stats?.bytes || 0}|${s.crypto?.needsPassword}|${s.user?.name || ''}|${s.channel?.title || ''}`;
@@ -1602,6 +1625,7 @@ function bindEvents() {
 
   // In-App Updater
   on('btnDismissUpdate', 'click', () => engine.updater.dismiss());
+  on('btnDismissUpdated', 'click', () => engine.updater.dismissUpdatedNotice());
   on('btnUpdateNow', 'click', () => engine.updater.install());
   on('btnUpdatePerm', 'click', () => engine.updater.openPermissionAndInstall());
   on('btnUpdateCached', 'click', () => engine.updater.installCached());

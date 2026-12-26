@@ -32,11 +32,48 @@ export function isNewerVersion(remote, current) {
   return false;
 }
 
+export function detectAppUpdate(config, currentVersion, now = Date.now()) {
+  const prev = config?.lastSeenVersion ? String(config.lastSeenVersion).trim() : '';
+  const cur = String(currentVersion || FALLBACK_VERSION).trim();
+  const hasExistingAccount = !!config?.session;
+  if (!prev) {
+    return {
+      changed: true,
+      justUpdated: hasExistingAccount,
+      lastSeenVersion: cur,
+      lastUpdatedAt: now,
+      previousVersion: null,
+      noticeDismissedVersion: null,
+    };
+  }
+  if (isNewerVersion(cur, prev)) {
+    return {
+      changed: true,
+      justUpdated: true,
+      lastSeenVersion: cur,
+      lastUpdatedAt: now,
+      previousVersion: prev,
+      noticeDismissedVersion: null,
+    };
+  }
+  if (cur !== prev) {
+    return {
+      changed: true,
+      justUpdated: false,
+      lastSeenVersion: cur,
+      lastUpdatedAt: now,
+      previousVersion: null,
+      noticeDismissedVersion: config?.updateNoticeDismissedVersion || null,
+    };
+  }
+  return { changed: false, justUpdated: false };
+}
+
 export class UpdaterManager {
   constructor(engine) {
     this.e = engine;
     this.currentVersion = FALLBACK_VERSION;
-    this.available = null; // { version, tag, url, size, notes, htmlUrl }
+    this.available = null; // { version, tag, url, size, notes, htmlUrl, publishedAt }
     this.checking = false;
     this.downloading = false;
     this.progress = null; // { done, total, pct }
@@ -44,6 +81,10 @@ export class UpdaterManager {
     this.dismissedTag = null;
     this.lastCheck = null;
     this.lastError = null;
+    this.lastUpdatedAt = null;
+    this.previousVersion = null;
+    this.justUpdatedVersion = null;
+    this.updatedNoticeDismissedVersion = null;
     this._listenerAdded = false;
   }
 
@@ -59,23 +100,62 @@ export class UpdaterManager {
       needPermission: this.needPermission,
       lastCheck: this.lastCheck,
       lastError: this.lastError,
+      lastUpdatedAt: this.lastUpdatedAt,
+      previousVersion: this.previousVersion,
+      justUpdatedVersion: this.justUpdatedVersion,
+      showUpdatedNotice: !!(
+        this.justUpdatedVersion &&
+        this.updatedNoticeDismissedVersion !== this.justUpdatedVersion
+      ),
     };
   }
 
   async init() {
     this.lastCheck = this.e.config.updateLastCheck || null;
     this.dismissedTag = this.e.config.updateDismissedTag || null;
-    if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return;
-    try {
-      const v = await AppUpdater.getAppVersion();
-      if (v?.versionName) this.currentVersion = v.versionName;
-    } catch {}
-    if (!this._listenerAdded) {
-      this._listenerAdded = true;
-      AppUpdater.addListener('downloadProgress', (prog) => {
-        this.progress = prog;
-        this.e._emit();
-      }).catch(() => {});
+    this.lastUpdatedAt = this.e.config.lastUpdatedAt || null;
+    this.previousVersion = this.e.config.updateNoticePreviousVersion || null;
+    this.justUpdatedVersion = this.e.config.updateNoticeVersion || null;
+    this.updatedNoticeDismissedVersion = this.e.config.updateNoticeDismissedVersion || null;
+
+    if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+      try {
+        const v = await AppUpdater.getAppVersion();
+        if (v?.versionName) this.currentVersion = v.versionName;
+      } catch {}
+      if (!this._listenerAdded) {
+        this._listenerAdded = true;
+        AppUpdater.addListener('downloadProgress', (prog) => {
+          this.progress = prog;
+          this.e._emit();
+        }).catch(() => {});
+      }
+    }
+
+    const upd = detectAppUpdate(this.e.config, this.currentVersion);
+    if (upd.changed) {
+      this.e.config.lastSeenVersion = upd.lastSeenVersion;
+      this.e.config.lastUpdatedAt = upd.lastUpdatedAt;
+      this.lastUpdatedAt = upd.lastUpdatedAt;
+      if (upd.justUpdated) {
+        this.e.config.updateNoticeVersion = upd.lastSeenVersion;
+        this.e.config.updateNoticePreviousVersion = upd.previousVersion;
+        this.e.config.updateNoticeDismissedVersion = null;
+        this.justUpdatedVersion = upd.lastSeenVersion;
+        this.previousVersion = upd.previousVersion;
+        this.updatedNoticeDismissedVersion = null;
+        this.e.log(
+          upd.previousVersion
+            ? `App updated: v${upd.previousVersion} → v${upd.lastSeenVersion}`
+            : `App updated to v${upd.lastSeenVersion}`
+        );
+      } else {
+        this.e.config.updateNoticeVersion = null;
+        this.e.config.updateNoticePreviousVersion = null;
+        this.justUpdatedVersion = null;
+        this.previousVersion = null;
+      }
+      await this.e._saveConfig();
     }
     this.e._emit();
   }
@@ -95,6 +175,7 @@ export class UpdaterManager {
             url: data.url,
             size: Number(data.size) || 0,
             notes: String(data.notes || ''),
+            publishedAt: data.publishedAt || null,
             htmlUrl: `https://github.com/${REPO}/releases/latest`,
           };
         }
@@ -114,6 +195,7 @@ export class UpdaterManager {
             url: DIRECT_APK_URL,
             size: 0,
             notes: '',
+            publishedAt: null,
             htmlUrl: `https://github.com/${REPO}/releases/latest`,
           };
         }
@@ -142,6 +224,7 @@ export class UpdaterManager {
       url: apkAsset.browser_download_url,
       size: apkAsset.size || 0,
       notes: String(rel.body || '').slice(0, 600),
+      publishedAt: rel.published_at || null,
       htmlUrl: rel.html_url || `https://github.com/${REPO}/releases/latest`,
     };
   }
@@ -181,6 +264,15 @@ export class UpdaterManager {
     if (this.available) {
       this.dismissedTag = this.available.tag;
       this.e.config.updateDismissedTag = this.dismissedTag;
+      await this.e._saveConfig();
+      this.e._emit();
+    }
+  }
+
+  async dismissUpdatedNotice() {
+    if (this.justUpdatedVersion) {
+      this.updatedNoticeDismissedVersion = this.justUpdatedVersion;
+      this.e.config.updateNoticeDismissedVersion = this.updatedNoticeDismissedVersion;
       await this.e._saveConfig();
       this.e._emit();
     }

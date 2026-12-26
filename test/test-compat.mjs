@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { IndexStore } from '../src/core/index-store.js';
 import { mesclarIndices, migrarCategorias, categoria, nomeSeguro } from '../src/core/sync.js';
 import { keyId, createVault, openVault, wrapKey, applyCTR, createEncryptor } from '../src/core/crypto-vault.js';
-import { isNewerVersion } from '../src/core/updater.js';
+import { isNewerVersion, detectAppUpdate } from '../src/core/updater.js';
 import { TelegramStorage } from '../src/core/telegram-client.js';
 import { createPinRecord, verifyPin, isPathHidden } from '../src/core/security.js';
 
@@ -135,11 +135,36 @@ if (desktopCifra) {
   console.log('   OK (standalone CI mode)');
 }
 
-console.log('5) Testing updater version comparison...');
+console.log('5) Testing updater version comparison & update detection...');
 assert.equal(isNewerVersion('0.2.1', '0.2.0'), true);
 assert.equal(isNewerVersion('v1.0.0', '0.9.9'), true);
 assert.equal(isNewerVersion('0.2.0', '0.2.0'), false);
 assert.equal(isNewerVersion('0.1.9', '0.2.0'), false);
+
+// Fresh install (no session, no lastSeenVersion) -> silent record
+const fresh = detectAppUpdate({}, '0.5.0', 1000);
+assert.equal(fresh.changed, true);
+assert.equal(fresh.justUpdated, false);
+assert.equal(fresh.lastSeenVersion, '0.5.0');
+assert.equal(fresh.lastUpdatedAt, 1000);
+
+// Existing user upgrading from a pre-tracking build (has session, no lastSeenVersion)
+const legacy = detectAppUpdate({ session: 'abc' }, '0.5.0', 2000);
+assert.equal(legacy.changed, true);
+assert.equal(legacy.justUpdated, true);
+assert.equal(legacy.previousVersion, null);
+
+// Normal version upgrade
+const upg = detectAppUpdate({ session: 'abc', lastSeenVersion: '0.4.4' }, '0.5.0', 3000);
+assert.equal(upg.changed, true);
+assert.equal(upg.justUpdated, true);
+assert.equal(upg.previousVersion, '0.4.4');
+assert.equal(upg.lastUpdatedAt, 3000);
+
+// Same version -> no change
+const same = detectAppUpdate({ session: 'abc', lastSeenVersion: '0.5.0' }, '0.5.0', 4000);
+assert.equal(same.changed, false);
+assert.equal(same.justUpdated, false);
 console.log('   OK');
 
 console.log('6) Testing upload chunk alignment & byte-for-byte integrity...');

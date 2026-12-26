@@ -144,13 +144,15 @@ jobs:
           SIZE=$(stat -c%s out-apk/Tele2Drive-Mobile.apk)
           VER="${{ steps.version.outputs.version }}"
           TAG="${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.version.outputs.tag }}"
+          PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           cat > out-apk/latest.json <<EOF
           {
             "tag": "$TAG",
             "version": "$VER",
             "url": "https://github.com/${{ github.repository }}/releases/download/$TAG/Tele2Drive-Mobile.apk",
             "size": $SIZE,
-            "certSha256": "$CERT_SHA256"
+            "certSha256": "$CERT_SHA256",
+            "publishedAt": "$PUBLISHED_AT"
           }
           EOF
           cat out-apk/latest.json
