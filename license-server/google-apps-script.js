@@ -132,11 +132,18 @@ function syncReadableTabs(ss, db) {
     .map(function (k) { return codesObj[k]; })
     .sort(function (a, b) { return String(b.createdAt || '').localeCompare(String(a.createdAt || '')); })
     .map(function (c) {
+      var st = c.active === false ? 'disabled' : (c.deviceId ? 'active' : 'unused');
+      if (st !== 'disabled' && c.expiresAt) {
+        var expMs = /^\d{4}-\d{2}-\d{2}$/.test(String(c.expiresAt))
+          ? Date.parse(c.expiresAt + 'T23:59:59.999Z')
+          : Date.parse(String(c.expiresAt));
+        if (isFinite(expMs) && Date.now() > expMs) st = 'expired';
+      }
       return [
         safeCell(c.code),
         safeCell(c.customerName || ''),
         safeCell(c.customerPhone || ''),
-        safeCell(c.disabled ? 'disabled' : (c.deviceId ? 'active' : 'unused')),
+        safeCell(st),
         safeCell(c.expiresAt || ('+' + (c.durationDays || 365) + 'd on activate')),
         safeCell(c.deviceName || ''),
         safeCell(c.platform || ''),

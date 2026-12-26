@@ -384,7 +384,7 @@ async function pgSet(snapshot) {
 
     await client.query('DELETE FROM ms_codes');
     for (const c of codes) {
-      const st = c.disabled ? 'disabled' : (c.deviceId ? 'active' : 'unused');
+      const st = codePublicStatus(c);
       await client.query(
         `INSERT INTO ms_codes (code, customer_name, customer_phone, status, expires_at, device_name, platform, amount_paid, last_seen_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
@@ -1331,8 +1331,13 @@ const server = http.createServer(async (req, res) => {
       // Push immediate current license state & tell Admin this user is ONLINE NOW
       const entry = db.codes[code];
       if (entry && entry.deviceId === deviceId) {
-        entry.lastSeenAt = new Date().toISOString();
-        saveDb();
+        const lastMs = entry.lastSeenAt ? Date.parse(entry.lastSeenAt) : 0;
+        const nowMs = Date.now();
+        entry.lastSeenAt = new Date(nowMs).toISOString();
+        // Throttle DB/Sheet writes for presence pings (live dot uses in-memory stream!)
+        if (!Number.isFinite(lastMs) || nowMs - lastMs > 5 * 60 * 1000) {
+          saveDb();
+        }
       }
       pushLicenseState(code);
       pushAdminEvent('presence', { code, online: true });
@@ -1465,11 +1470,11 @@ const server = http.createServer(async (req, res) => {
           const rec = createCodeRecord({
             durationDays: db.settings.durationDays || 365,
             customerName: order.name,
-            customerPhone: order.phone,
+            customerPhone: order.userPhone || order.phone,
             paymentMethod: order.method,
             trxId: order.trxId,
             amountPaid: order.amount,
-            note: `${order.method} TrxID: ${order.trxId}`,
+            note: `${order.method} Sender: ${order.phone} | TrxID: ${order.trxId}`,
             orderId: order.id,
           });
           order.code = rec.code;
@@ -1545,7 +1550,14 @@ const server = http.createServer(async (req, res) => {
         const prevAdminCode = getAdminMasterCode();
         const allowed = ['priceBdt', 'priceLabel', 'durationDays', 'bkash', 'nagad', 'rocket', 'supportUrl', 'apkUrl', 'pwaUrl', 'sheetViewUrl'];
         for (const k of allowed) {
-          if (body[k] !== undefined) db.settings[k] = body[k];
+          if (body[k] === undefined) continue;
+          if (k === 'priceBdt') {
+            const n = Number(body[k]);
+            db.settings[k] = Number.isFinite(n) && n > 0 ? Math.round(n) : 500;
+          } else if (k === 'durationDays') {
+            const n = Number(body[k]);
+            db.settings[k] = Number.isFinite(n) && n >= 1 ? Math.round(n) : 365;
+          } else db.settings[k] = body[k];
         }
         if (body.adminCode !== undefined) {
           const next = normalizeCode(body.adminCode);
