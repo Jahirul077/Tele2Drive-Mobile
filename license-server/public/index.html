@@ -14,9 +14,7 @@
         <span>MeghSilo</span>
       </div>
       <div class="row">
-        <a class="btn secondary small" id="navApk" href="#">Download APK</a>
-        <a class="btn secondary small" id="navPwa" href="#">iPhone Web App</a>
-        <a class="btn secondary small" href="/admin">Admin</a>
+        <a class="btn secondary small" href="#status">Check My Code</a>
       </div>
     </nav>
 
@@ -110,8 +108,6 @@
       document.getElementById('payAmountText').textContent = `৳${currentPrice}`;
       document.getElementById('payDuration').textContent = days >= 360 ? '1 Year · 1 Device' : `${days} Days · 1 Device`;
       document.getElementById('btnSubmitOrder').textContent = `Submit ৳${currentPrice} Payment Order`;
-      if (cfg.apkUrl) document.getElementById('navApk').href = cfg.apkUrl;
-      if (cfg.pwaUrl) document.getElementById('navPwa').href = cfg.pwaUrl;
       const pm = document.getElementById('payMethods');
       pm.innerHTML = [
         cfg.bkash ? `<div class="pay-row"><span class="pay-tag bkash">bKash</span><span class="grow mono">${esc(cfg.bkash)}</span><span class="badge active">৳${currentPrice}</span></div>` : '',
@@ -168,7 +164,12 @@
             </div>
             ${o.status === 'approved' && o.code
               ? `<div class="code-box">${esc(o.code)}</div>
-                 <p class="muted" style="margin-top:8px;font-size:12.5px">Enter this code in MeghSilo before Telegram login. Works on <b>1 device only</b>.</p>`
+                 <div class="row" style="margin-top:10px;justify-content:center">
+                   <button class="btn secondary small" onclick="copyText('${esc(o.code)}')">Copy Code</button>
+                   ${o.apkUrl ? `<a class="btn primary small" href="${esc(o.apkUrl)}" target="_blank" rel="noopener">Download Android APK</a>` : ''}
+                   ${o.pwaUrl ? `<a class="btn secondary small" href="${esc(o.pwaUrl)}" target="_blank" rel="noopener">Open iPhone Web App</a>` : ''}
+                 </div>
+                 <p class="muted" style="margin-top:8px;font-size:12.5px;text-align:center">Enter this code in MeghSilo before Telegram login. Works on <b>1 device only</b>.</p>`
               : o.status === 'rejected'
                 ? `<div class="notice err">${esc(o.reason || 'Payment rejected')}</div>`
                 : `<div class="notice">Waiting for admin verification (৳${esc(o.amount)}). Check back shortly.</div>`
@@ -179,6 +180,11 @@
         out.innerHTML = `<div class="notice err">${esc(err.message)}</div>`;
       }
     });
+
+    window.copyText = async (txt) => {
+      try { await navigator.clipboard.writeText(txt); alert('Copied: ' + txt); }
+      catch { prompt('Copy your Activation Code:', txt); }
+    };
 
     loadConfig().catch(() => {});
   </script>

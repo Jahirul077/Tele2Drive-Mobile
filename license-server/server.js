@@ -316,6 +316,8 @@ function pushOrderUpdate(order) {
     id: order.id,
     status: order.status,
     code: order.status === 'approved' ? order.code : null,
+    apkUrl: order.status === 'approved' ? db.settings.apkUrl : null,
+    pwaUrl: order.status === 'approved' ? db.settings.pwaUrl : null,
     reason: order.reason || '',
     amount: order.amount,
     method: order.method,
@@ -508,7 +510,17 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, time: new Date().toISOString() });
     }
     if (req.method === 'GET' && pathname === '/api/config') {
-      return sendJson(res, 200, db.settings);
+      // Never expose APK / PWA download URLs or admin routes publicly before payment approval!
+      return sendJson(res, 200, {
+        appName: db.settings.appName,
+        priceBdt: db.settings.priceBdt,
+        priceLabel: db.settings.priceLabel,
+        durationDays: db.settings.durationDays,
+        bkash: db.settings.bkash,
+        nagad: db.settings.nagad,
+        rocket: db.settings.rocket,
+        supportUrl: db.settings.supportUrl,
+      });
     }
     if (req.method === 'POST' && pathname === '/api/orders') {
       const body = await readJsonBody(req);
@@ -574,6 +586,8 @@ const server = http.createServer(async (req, res) => {
           amount: o.amount,
           status: o.status,
           code: o.status === 'approved' ? o.code : null,
+          apkUrl: o.status === 'approved' ? db.settings.apkUrl : null,
+          pwaUrl: o.status === 'approved' ? db.settings.pwaUrl : null,
           reason: o.reason || '',
           expiresAt: o.code && db.codes[o.code] ? db.codes[o.code].expiresAt : null,
           createdAt: o.createdAt,

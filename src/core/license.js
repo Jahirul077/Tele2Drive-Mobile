@@ -3,7 +3,8 @@
 import { Capacitor } from '@capacitor/core';
 
 export const DEFAULT_LICENSE_SERVER =
-  (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_LICENSE_SERVER_URL) || '';
+  (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_LICENSE_SERVER_URL) ||
+  'https://meghsilo-license.onrender.com';
 
 const DEVICE_ID_KEY = 'meghsilo_device_id';
 const VERIFY_INTERVAL_MS = 10 * 60 * 1000; // re-verify every 10 min
