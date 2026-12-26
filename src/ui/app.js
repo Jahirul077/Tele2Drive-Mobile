@@ -680,8 +680,8 @@ function renderPhotosBackupCard() {
           <input type="checkbox" id="chkBgSync" ${mb.backgroundSync ? 'checked' : ''} />
         </label>
         <label class="switch-row">
-          <div><b>Wi-Fi Only</b><small>Avoid using mobile data</small></div>
-          <input type="checkbox" id="chkBackupWifi" ${mb.wifiOnly ? 'checked' : ''} />
+          <div><b>Mobile Data &amp; Wi-Fi</b><small>On: uploads on both · Off: Wi-Fi only</small></div>
+          <input type="checkbox" id="chkBackupMobileData" ${!mb.wifiOnly ? 'checked' : ''} />
         </label>
         <label class="switch-row">
           <div><b>Include Videos</b><small>Also sync videos in checked folders</small></div>
@@ -2084,7 +2084,11 @@ function bindEvents({ contentOnly = false, modalOnly = false } = {}) {
   };
   on('chkBgSync', 'change', handleBgToggle);
   on('chkBgSyncSettings', 'change', handleBgToggle);
-  on('chkBackupWifi', 'change', (e) => engine.mediaBackup.updateSettings({ wifiOnly: e.target.checked }));
+  on('chkBackupMobileData', 'change', async (e) => {
+    const allowMobile = e.target.checked;
+    await engine.mediaBackup.updateSettings({ wifiOnly: !allowMobile });
+    toast(allowMobile ? 'Backup enabled on Mobile Data & Wi-Fi.' : 'Backup switched to Wi-Fi only.');
+  });
   on('chkBackupVideos', 'change', async (e) => {
     await engine.mediaBackup.updateSettings({ includeVideos: e.target.checked });
     if (engine.mediaBackup.albums.length) {

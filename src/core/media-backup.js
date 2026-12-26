@@ -249,7 +249,7 @@ export class MediaBackupManager {
         }
       }
       if (s.wifiOnly && !st.isWifi) {
-        this.lastStatus = 'Waiting for Wi-Fi (Wi-Fi Only is enabled).';
+        this.lastStatus = 'Waiting for Wi-Fi (turn on "Mobile Data & Wi-Fi" to use cellular).';
         this.e._emit();
         return 0;
       }
@@ -304,7 +304,7 @@ export class MediaBackupManager {
         if (s.wifiOnly && i > 0 && i % 3 === 0) {
           const net = await MediaBackup.getNetworkInfo().catch(() => ({ isWifi: true }));
           if (!net.isWifi) {
-            this.lastStatus = 'Paused: switched off Wi-Fi.';
+            this.lastStatus = 'Paused: switched off Wi-Fi (turn on "Mobile Data & Wi-Fi" to continue).';
             this.e.log(this.lastStatus);
             break;
           }
