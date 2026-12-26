@@ -154,8 +154,8 @@ function defaultDb() {
       rocket: '',
       rocketEnabled: false,
       supportUrl: 'https://t.me/YourUsername',
-      apkUrl: 'https://github.com/Jahirul077/Tele2Drive-Mobile/releases/latest/download/Tele2Drive-Mobile.apk',
-      pwaUrl: 'https://jahirul077.github.io/Tele2Drive-Mobile/',
+      apkUrl: 'https://github.com/Jahirul077/MeghSilo/releases/latest/download/MeghSilo.apk',
+      pwaUrl: 'https://jahirul077.github.io/MeghSilo/',
       sheetViewUrl: '',
       adminCode: ADMIN_MASTER_CODE_ENV || '',
       adminCodeLastSeenAt: null,
@@ -171,6 +171,13 @@ function defaultDb() {
 function normalizeDb(parsed) {
   const base = defaultDb();
   if (!parsed || typeof parsed !== 'object') return base;
+  const settings = { ...base.settings, ...(parsed.settings || {}) };
+  if (/github\.com\/Jahirul077\/Tele2Drive-Mobile\//i.test(String(settings.apkUrl || ''))) {
+    settings.apkUrl = 'https://github.com/Jahirul077/MeghSilo/releases/latest/download/MeghSilo.apk';
+  }
+  if (/jahirul077\.github\.io\/Tele2Drive-Mobile\/?/i.test(String(settings.pwaUrl || ''))) {
+    settings.pwaUrl = 'https://jahirul077.github.io/MeghSilo/';
+  }
   return {
     ...base,
     ...parsed,
@@ -179,7 +186,7 @@ function normalizeDb(parsed) {
     orders: Array.isArray(parsed.orders) ? parsed.orders : [],
     resets: Array.isArray(parsed.resets) ? parsed.resets : [],
     attempts: Array.isArray(parsed.attempts) ? parsed.attempts : [],
-    settings: { ...base.settings, ...(parsed.settings || {}) },
+    settings,
   };
 }
 

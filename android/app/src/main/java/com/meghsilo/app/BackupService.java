@@ -1,4 +1,4 @@
-package com.dimzfrantic.tele2drive.mobile;
+package com.meghsilo.app;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -19,9 +19,9 @@ public class BackupService extends Service {
 
     public static final String CHANNEL_ID = "meghsilo_bg_sync";
     public static final int NOTIFICATION_ID = 4201;
-    public static final String ACTION_START = "com.dimzfrantic.tele2drive.ACTION_START_BACKUP";
-    public static final String ACTION_UPDATE = "com.dimzfrantic.tele2drive.ACTION_UPDATE_BACKUP";
-    public static final String ACTION_STOP = "com.dimzfrantic.tele2drive.ACTION_STOP_BACKUP";
+    public static final String ACTION_START = "com.meghsilo.app.ACTION_START_BACKUP";
+    public static final String ACTION_UPDATE = "com.meghsilo.app.ACTION_UPDATE_BACKUP";
+    public static final String ACTION_STOP = "com.meghsilo.app.ACTION_STOP_BACKUP";
 
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;

@@ -8,7 +8,7 @@ const CACHE_DIR = 'media_cache';
 const MAX_NATIVE_BYTES = 300 * 1024 * 1024;
 const MAX_MEM_BYTES = 40 * 1024 * 1024;
 const MAX_SINGLE_FILE = 40 * 1024 * 1024; // don't cache huge >40 MB videos in base64
-const META_KEY = 'tele2drive_media_cache_meta_v1';
+const META_KEY = 'meghsilo_media_cache_meta_v1';
 
 function safeKey(raw) {
   return String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);

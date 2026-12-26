@@ -1,4 +1,4 @@
-package com.dimzfrantic.tele2drive.mobile;
+package com.meghsilo.app;
 
 import android.os.Bundle;
 import com.getcapacitor.BridgeActivity;

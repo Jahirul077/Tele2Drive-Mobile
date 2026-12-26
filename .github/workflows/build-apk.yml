@@ -84,39 +84,39 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
-      # Use a single explicit keystore path (.signing/skygram.keystore) wired directly
-      # into android/app/build.gradle signingConfigs.skygram so EVERY release shares the
+      # Use a single explicit keystore path (.signing/meghsilo.keystore) wired directly
+      # into android/app/build.gradle signingConfigs.meghsilo so EVERY release shares the
       # exact same certificate and in-app updates install cleanly without "App not installed".
       - name: Restore signing keystore from cache
         uses: actions/cache@v4
         with:
-          path: .signing/skygram.keystore
-          key: skygram-signing-keystore-v2
+          path: .signing/meghsilo.keystore
+          key: meghsilo-signing-keystore-v1
 
       - name: Prepare signing keystore
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          SKYGRAM_KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASSWORD || 'skygram-ci-pass' }}
-          SKYGRAM_KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'skygram' }}
-          SKYGRAM_KEY_PASS: ${{ secrets.KEY_PASSWORD || 'skygram-ci-pass' }}
+          MEGHSILO_KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASSWORD || 'meghsilo-ci-pass' }}
+          MEGHSILO_KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'meghsilo' }}
+          MEGHSILO_KEY_PASS: ${{ secrets.KEY_PASSWORD || 'meghsilo-ci-pass' }}
         run: |
           mkdir -p .signing
           if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > .signing/skygram.keystore
+            echo "$KEYSTORE_B64" | base64 -d > .signing/meghsilo.keystore
             echo "Loaded signing keystore from GitHub Secret."
-          elif [ ! -f .signing/skygram.keystore ]; then
+          elif [ ! -f .signing/meghsilo.keystore ]; then
             keytool -genkeypair -v \
-              -keystore .signing/skygram.keystore \
-              -storepass "$SKYGRAM_KEYSTORE_PASS" \
-              -alias "$SKYGRAM_KEY_ALIAS" \
-              -keypass "$SKYGRAM_KEY_PASS" \
+              -keystore .signing/meghsilo.keystore \
+              -storepass "$MEGHSILO_KEYSTORE_PASS" \
+              -alias "$MEGHSILO_KEY_ALIAS" \
+              -keypass "$MEGHSILO_KEY_PASS" \
               -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Skygram,O=Skygram,C=US"
-            echo "Generated NEW persistent signing keystore at .signing/skygram.keystore"
+              -dname "CN=MeghSilo,O=MeghSilo,C=US"
+            echo "Generated NEW persistent signing keystore at .signing/meghsilo.keystore"
           else
-            echo "Reusing cached signing keystore at .signing/skygram.keystore"
+            echo "Reusing cached signing keystore at .signing/meghsilo.keystore"
           fi
-          CERT_FP=$(keytool -list -v -keystore .signing/skygram.keystore -storepass "$SKYGRAM_KEYSTORE_PASS" -alias "$SKYGRAM_KEY_ALIAS" | grep -m1 "SHA256:" | awk '{print $2}')
+          CERT_FP=$(keytool -list -v -keystore .signing/meghsilo.keystore -storepass "$MEGHSILO_KEYSTORE_PASS" -alias "$MEGHSILO_KEY_ALIAS" | grep -m1 "SHA256:" | awk '{print $2}')
           echo "Signing cert SHA-256: $CERT_FP"
           echo "CERT_SHA256=$CERT_FP" >> "$GITHUB_ENV"
 
@@ -133,23 +133,23 @@ jobs:
       - name: Build Signed Release APK
         working-directory: android
         env:
-          SKYGRAM_KEYSTORE_PATH: ${{ github.workspace }}/.signing/skygram.keystore
-          SKYGRAM_KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASSWORD || 'skygram-ci-pass' }}
-          SKYGRAM_KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'skygram' }}
-          SKYGRAM_KEY_PASS: ${{ secrets.KEY_PASSWORD || 'skygram-ci-pass' }}
+          MEGHSILO_KEYSTORE_PATH: ${{ github.workspace }}/.signing/meghsilo.keystore
+          MEGHSILO_KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASSWORD || 'meghsilo-ci-pass' }}
+          MEGHSILO_KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'meghsilo' }}
+          MEGHSILO_KEY_PASS: ${{ secrets.KEY_PASSWORD || 'meghsilo-ci-pass' }}
         run: ./gradlew assembleRelease --no-daemon
 
       - name: Copy APK, verify signature, and generate latest.json metadata
         run: |
           mkdir -p out-apk
-          cp android/app/build/outputs/apk/release/app-release.apk out-apk/Tele2Drive-Mobile.apk
+          cp android/app/build/outputs/apk/release/app-release.apk out-apk/MeghSilo.apk
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           APKSIGNER=$(find "$SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
           if [ -n "$APKSIGNER" ]; then
             echo "Verifying APK with $APKSIGNER"
-            "$APKSIGNER" verify --print-certs out-apk/Tele2Drive-Mobile.apk
+            "$APKSIGNER" verify --print-certs out-apk/MeghSilo.apk
           fi
-          SIZE=$(stat -c%s out-apk/Tele2Drive-Mobile.apk)
+          SIZE=$(stat -c%s out-apk/MeghSilo.apk)
           VER="${{ steps.version.outputs.version }}"
           TAG="${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.version.outputs.tag }}"
           PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
@@ -157,7 +157,7 @@ jobs:
           {
             "tag": "$TAG",
             "version": "$VER",
-            "url": "https://github.com/${{ github.repository }}/releases/download/$TAG/Tele2Drive-Mobile.apk",
+            "url": "https://github.com/${{ github.repository }}/releases/download/$TAG/MeghSilo.apk",
             "size": $SIZE,
             "certSha256": "$CERT_SHA256",
             "publishedAt": "$PUBLISHED_AT"
@@ -168,8 +168,8 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Tele2Drive-Mobile-APK
-          path: out-apk/Tele2Drive-Mobile.apk
+          name: MeghSilo-APK
+          path: out-apk/MeghSilo.apk
           retention-days: 30
 
       # Publish/update GitHub Release on every push to main or v* tag so the
@@ -181,7 +181,7 @@ jobs:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.version.outputs.tag }}
           name: MeghSilo ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.version.outputs.tag }}
           files: |
-            out-apk/Tele2Drive-Mobile.apk
+            out-apk/MeghSilo.apk
             out-apk/latest.json
           generate_release_notes: true
           make_latest: true

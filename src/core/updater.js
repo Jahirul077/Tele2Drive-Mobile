@@ -1,15 +1,15 @@
-// In-app updater powered by GitHub Releases (Jahirul077/Tele2Drive-Mobile).
+// In-app updater powered by GitHub Releases (Jahirul077/MeghSilo).
 // Uses rate-limit-free endpoints (releases/latest/download/latest.json & raw package.json)
 // instead of relying only on api.github.com, avoiding HTTP 403 rate limits on mobile/shared IPs.
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 const AppUpdater = registerPlugin('AppUpdater');
 
-export const REPO = 'Jahirul077/Tele2Drive-Mobile';
-export const FALLBACK_VERSION = '0.7.6';
+export const REPO = 'Jahirul077/MeghSilo';
+export const FALLBACK_VERSION = '0.8.0';
 const CHECK_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 const LATEST_JSON_URL = `https://github.com/${REPO}/releases/latest/download/latest.json`;
-const DIRECT_APK_URL = `https://github.com/${REPO}/releases/latest/download/Tele2Drive-Mobile.apk`;
+const DIRECT_APK_URL = `https://github.com/${REPO}/releases/latest/download/MeghSilo.apk`;
 const RAW_PKG_URL = `https://raw.githubusercontent.com/${REPO}/main/package.json`;
 
 export function parseVersion(v) {

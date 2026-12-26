@@ -1,4 +1,4 @@
-package com.dimzfrantic.tele2drive.mobile;
+package com.meghsilo.app;
 
 import android.Manifest;
 import android.content.ContentResolver;

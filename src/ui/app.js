@@ -15,7 +15,7 @@ let state = {};
 let activeTab = 'files'; // files | transfers | sync | settings
 let currentPath = '/';
 let searchQuery = '';
-let viewMode = (localStorage.getItem('meghsilo_view_mode') || localStorage.getItem('skygram_view_mode')) === 'grid' ? 'grid' : 'list';
+let viewMode = localStorage.getItem('meghsilo_view_mode') === 'grid' ? 'grid' : 'list';
 let sortMode = localStorage.getItem('meghsilo_sort_mode') || 'newest'; // newest | name | size
 let themeMode = localStorage.getItem('meghsilo_theme') || 'midnight'; // midnight | oled | light
 let pausedAt = 0;
@@ -861,7 +861,7 @@ function renderSettingsTab() {
           ? `<div class="card">
       <div class="row">
         <h2 class="grow">App Updates</h2>
-        <small class="muted">v${esc(up.currentVersion || '0.7.6')}</small>
+        <small class="muted">v${esc(up.currentVersion || '0.8.0')}</small>
       </div>
       <p>
         ${
@@ -1032,7 +1032,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>About MeghSilo</h2>
-      <p>Version 0.7.6${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
+      <p>Version 0.8.0${up.lastUpdatedAt ? ` · Updated ${fmtTime(up.lastUpdatedAt)}` : ''}<br/>Personal cloud drive powered by Telegram. Not affiliated with Telegram.</p>
     </div>
   </div>`;
 }

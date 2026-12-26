@@ -1,4 +1,4 @@
-package com.dimzfrantic.tele2drive.mobile;
+package com.meghsilo.app;
 
 import android.content.Context;
 import android.content.Intent;
@@ -46,7 +46,7 @@ public class AppUpdaterPlugin extends Plugin {
             if (!"https".equalsIgnoreCase(u.getProtocol())) return false;
             String host = u.getHost().toLowerCase();
             if (ALLOWED_HOST_1.equals(host)) {
-                return u.getPath().startsWith("/Jahirul077/Tele2Drive-Mobile/releases/");
+                return u.getPath().startsWith("/Jahirul077/MeghSilo/releases/");
             }
             return ALLOWED_HOST_2.equals(host) || ALLOWED_HOST_3.equals(host);
         } catch (Exception e) {

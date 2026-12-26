@@ -4,10 +4,10 @@
 // - Large index JSON & base index -> IndexedDB (no 2-5MB quota issues).
 import { Preferences } from '@capacitor/preferences';
 
-const DB_NAME = 'tele2drive_mobile';
+const DB_NAME = 'meghsilo_mobile';
 const DB_VERSION = 1;
 const STORE = 'kv';
-const CONFIG_KEY = 'tele2drive_config_v1';
+const CONFIG_KEY = 'meghsilo_config_v1';
 
 function openDB() {
   return new Promise((resolve, reject) => {
