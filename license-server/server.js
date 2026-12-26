@@ -152,6 +152,7 @@ function defaultDb() {
       supportUrl: 'https://t.me/YourUsername',
       apkUrl: 'https://github.com/Jahirul077/Tele2Drive-Mobile/releases/latest/download/Tele2Drive-Mobile.apk',
       pwaUrl: 'https://jahirul077.github.io/Tele2Drive-Mobile/',
+      sheetViewUrl: '',
       adminCode: ADMIN_MASTER_CODE_ENV || '',
       adminCodeLastSeenAt: null,
     },
@@ -445,6 +446,10 @@ async function sheetGet() {
     throw new Error('Google Sheet returned non-JSON (check Web App access = Anyone).');
   }
   if (!data.ok) throw new Error(data.error || 'Google Sheet GET failed');
+  if (typeof data.sheetUrl === 'string' && data.sheetUrl.startsWith('https://docs.google.com/spreadsheets/') && !db.settings.sheetViewUrl) {
+    db.settings.sheetViewUrl = data.sheetUrl;
+    writeLocalDb(db);
+  }
   if (data.empty || !data.db) return { empty: true, db: null };
   return { empty: false, db: normalizeDb(data.db) };
 }
@@ -465,6 +470,10 @@ async function sheetSet(snapshot) {
     throw new Error('Google Sheet POST returned non-JSON (check Web App access = Anyone).');
   }
   if (!data.ok) throw new Error(data.error || 'Google Sheet POST failed');
+  if (typeof data.sheetUrl === 'string' && data.sheetUrl.startsWith('https://docs.google.com/spreadsheets/') && !db.settings.sheetViewUrl) {
+    db.settings.sheetViewUrl = data.sheetUrl;
+    writeLocalDb(db);
+  }
 }
 
 async function pullFromCloud({ mergeLocal = false } = {}) {
@@ -1534,7 +1543,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'PATCH' && pathname === '/api/admin/settings') {
         const body = await readJsonBody(req);
         const prevAdminCode = getAdminMasterCode();
-        const allowed = ['priceBdt', 'priceLabel', 'durationDays', 'bkash', 'nagad', 'rocket', 'supportUrl', 'apkUrl', 'pwaUrl'];
+        const allowed = ['priceBdt', 'priceLabel', 'durationDays', 'bkash', 'nagad', 'rocket', 'supportUrl', 'apkUrl', 'pwaUrl', 'sheetViewUrl'];
         for (const k of allowed) {
           if (body[k] !== undefined) db.settings[k] = body[k];
         }

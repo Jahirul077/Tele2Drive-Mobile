@@ -16,6 +16,7 @@
       <div class="row">
         <span class="badge active hidden" id="liveBadge">● LIVE</span>
         <a class="btn secondary small" href="/">Website</a>
+        <a class="btn secondary small hidden" id="navSheetLink" href="#" target="_blank" rel="noopener">Google Sheet ↗</a>
         <button class="btn secondary small hidden" id="btnExportCsv">Export CSV</button>
         <button class="btn secondary small hidden" id="btnRefresh">Refresh</button>
         <button class="btn danger small hidden" id="btnLogout">Logout</button>
@@ -198,6 +199,7 @@
           <div class="row wrap">
             <button class="btn small primary" id="btnCloudSync" type="button">Sync to Cloud Now</button>
             <button class="btn small secondary" id="btnCloudPull" type="button">Pull from Cloud</button>
+            <a class="btn small secondary hidden" id="btnOpenSheet" href="#" target="_blank" rel="noopener">Open Google Sheet ↗</a>
             <button class="btn small secondary" id="btnBackupJson" type="button">Download Backup (.json)</button>
             <label class="btn small secondary" style="cursor:pointer">
               Restore Backup (.json)
@@ -221,6 +223,9 @@
             <label class="field">Support Link (Telegram/WhatsApp) <input id="setSupport" /></label>
             <label class="field">APK Download URL <input id="setApk" /></label>
             <label class="field">iPhone Web App URL <input id="setPwa" /></label>
+            <label class="field">Google Sheet / Excel URL (admin shortcut only — optional)
+              <input id="setSheetViewUrl" placeholder="https://docs.google.com/spreadsheets/d/..." />
+            </label>
             <label class="field">Admin Master Activation Code (private, never expires)
               <input id="setAdminCode" class="mono" placeholder="e.g. MS-ADM-XXXX-XXXX" autocomplete="off" />
             </label>
@@ -314,6 +319,7 @@
       document.getElementById('btnRefresh').classList.toggle('hidden', !on);
       document.getElementById('btnLogout').classList.toggle('hidden', !on);
       document.getElementById('btnExportCsv').classList.toggle('hidden', !on);
+      if (!on) document.getElementById('navSheetLink')?.classList.add('hidden');
     }
 
     function logout() {
@@ -391,7 +397,16 @@
       document.getElementById('setSupport').value = s.supportUrl || '';
       document.getElementById('setApk').value = s.apkUrl || '';
       document.getElementById('setPwa').value = s.pwaUrl || '';
+      document.getElementById('setSheetViewUrl').value = s.sheetViewUrl || '';
       document.getElementById('setAdminCode').value = s.adminCode || '';
+      const sheetUrl = (s.sheetViewUrl || '').trim();
+      const safeSheetUrl = /^https:\/\/docs\.google\.com\/spreadsheets\//i.test(sheetUrl) ? sheetUrl : '';
+      ['navSheetLink', 'btnOpenSheet'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.href = safeSheetUrl || '#';
+        el.classList.toggle('hidden', !safeSheetUrl);
+      });
     }
 
     function filteredCodes() {
@@ -739,6 +754,7 @@
             supportUrl: document.getElementById('setSupport').value.trim(),
             apkUrl: document.getElementById('setApk').value.trim(),
             pwaUrl: document.getElementById('setPwa').value.trim(),
+            sheetViewUrl: document.getElementById('setSheetViewUrl').value.trim(),
             adminCode: document.getElementById('setAdminCode').value.trim(),
           }),
         });

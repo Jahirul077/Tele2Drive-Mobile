@@ -155,7 +155,7 @@ function doGet(e) {
     }
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const db = readDbJson(ss);
-    return jsonOut({ ok: true, empty: !db, db: db || null });
+    return jsonOut({ ok: true, empty: !db, db: db || null, sheetUrl: ss.getUrl() });
   } catch (err) {
     return jsonOut({ ok: false, error: String(err && err.message || err) });
   }
@@ -172,7 +172,7 @@ function doPost(e) {
     if (body.action === 'get') {
       const ss = SpreadsheetApp.getActiveSpreadsheet();
       const db = readDbJson(ss);
-      return jsonOut({ ok: true, empty: !db, db: db || null });
+      return jsonOut({ ok: true, empty: !db, db: db || null, sheetUrl: ss.getUrl() });
     }
     if (!body.db || typeof body.db !== 'object') {
       return jsonOut({ ok: false, error: 'Missing db object' });
@@ -182,6 +182,7 @@ function doPost(e) {
     syncReadableTabs(ss, body.db);
     return jsonOut({
       ok: true,
+      sheetUrl: ss.getUrl(),
       updatedAt: new Date().toISOString(),
       users: Object.keys(body.db.users || {}).length,
       orders: Array.isArray(body.db.orders) ? body.db.orders.length : 0,
